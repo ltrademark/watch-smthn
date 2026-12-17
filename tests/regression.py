@@ -361,7 +361,10 @@ def unit_launchers():
           fake.calls["args"] == (["mpv", "--no-terminal", url],),
           str(fake.calls["args"]))
 
-    with patched(L, "subprocess", fake), patched(L.sys, "platform", "linux"):
+    with patched(L, "subprocess", fake), patched(L.sys, "platform", "linux"), \
+            patched(L, "_known_install_roots", lambda: []), \
+            patched(L.shutil, "which",
+                    lambda name: "/usr/bin/xdg-open" if name == "xdg-open" else None):
         L.open_url("https://example.com/watch")
     check("J open_url on unix uses xdg-open",
           fake.calls["args"] == (["xdg-open", "https://example.com/watch"],),
@@ -402,7 +405,10 @@ def unit_launchers():
           str(fake.calls["args"]))
 
     browser = Player(name="Open in browser", player_type=PlayerType.WEB)
-    with patched(L, "subprocess", fake), patched(L.sys, "platform", "linux"):
+    with patched(L, "subprocess", fake), patched(L.sys, "platform", "linux"), \
+            patched(L, "_known_install_roots", lambda: []), \
+            patched(L.shutil, "which",
+                    lambda name: "/usr/bin/xdg-open" if name == "xdg-open" else None):
         launch_player(browser, "https://example.com/watch")
     check("J browser player on unix routes through open_url",
           fake.calls["args"] == (["xdg-open", "https://example.com/watch"],),

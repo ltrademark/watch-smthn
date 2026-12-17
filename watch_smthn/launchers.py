@@ -352,7 +352,7 @@ class _StatusIgnored:
 
     def __init__(self, proc: subprocess.Popen) -> None:
         self.proc = proc
-        self.pid = proc.pid
+        self.pid = getattr(proc, "pid", None)
 
     def poll(self) -> Optional[int]:
         return None if self.proc.poll() is None else 0

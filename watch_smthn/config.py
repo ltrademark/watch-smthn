@@ -1,8 +1,15 @@
-"""Configuration loader for watch somethin."""
+"""Configuration: finding the file, reading it, normalizing sources, writing back.
+
+The user's file is optional. Without one the bundled default applies, and the
+bundled ``iptv`` source is always present either way; ``add-iptv-urls`` is the
+one way a user file reaches into it.
+"""
 
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import warnings
 from pathlib import Path
 from typing import Any
@@ -20,58 +27,91 @@ CONFIG_FILE_NAMES = ["config.yaml", "config.yml", "config.json"]
 
 BUNDLED_CONFIG = Path(__file__).parent / "data" / "default_config.yaml"
 
-RESERVED_SOURCE_NAMES = {"iptv"}
+IPTV_SOURCE = "iptv"
+RESERVED_SOURCE_NAMES = {IPTV_SOURCE}
+
+PLATFORM_URLS: dict[str, str] = {
+    "twitch": "https://www.twitch.tv/{name}",
+    "youtube": "https://www.youtube.com/watch?v={name}",
+    "bilibili": "https://www.bilibili.com/video/{name}",
+    "dailymotion": "https://www.dailymotion.com/video/{name}",
+    "afreecatv": "https://www.afreecatv.com/{name}",
+}
 
 
-def _find_config() -> Path | None:
-    for d in CONFIG_DIRS:
+class ConfigError(ValueError):
+    """The user's config file exists but cannot be used as written."""
+
+
+def find_config() -> Path | None:
+    """The user's config file, first match by directory then by file name."""
+    for directory in CONFIG_DIRS:
         for name in CONFIG_FILE_NAMES:
-            p = d / name
-            if p.exists():
-                return p
+            path = directory / name
+            if path.exists():
+                return path
     return None
 
 
+def default_config_path() -> Path:
+    """Where a new user config goes when there is none yet."""
+    return CONFIG_DIRS[0] / "config.yaml"
+
+
 def _load_config_file(path: Path) -> dict[str, Any]:
-    text = path.read_text(encoding="utf-8")
-    if path.suffix in (".yaml", ".yml"):
-        return yaml.safe_load(text) or {}
-    return json.loads(text)
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = (yaml.safe_load(text) if path.suffix in (".yaml", ".yml")
+                else json.loads(text))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise ConfigError(f"{path}: {exc}") from exc
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path}: the top level must be a mapping, "
+                          f"not a {type(data).__name__}")
+    return data
 
 
 def load_config() -> dict[str, Any]:
-    p = _find_config()
-    if p:
-        cfg = _load_config_file(p)
-        dbg(f"config: read {p}")
-    elif BUNDLED_CONFIG.exists():
-        cfg = _load_config_file(BUNDLED_CONFIG)
-        dbg(f"config: no user file, bundled {BUNDLED_CONFIG}")
+    """The user's config, or the bundled default when there is none.
+
+    Raises :class:`ConfigError` when the user's file cannot be parsed, so the
+    caller can say so instead of silently running on defaults.
+    """
+    path = find_config()
+    if path is None:
+        if not BUNDLED_CONFIG.exists():
+            dbg("config: no user file and no bundled default")
+            return {}
+        path = BUNDLED_CONFIG
+        dbg(f"config: no user file, bundled {path}")
     else:
-        dbg("config: no user file and no bundled default")
-        return {}
-    if isinstance(cfg, dict):
-        dbg(f"config keys: {sorted(str(k) for k in cfg)}")
-        if cfg.get("player_paths"):
-            dbg(f"config player_paths: {cfg['player_paths']}")
-        if cfg.get("editor") is not None:
-            dbg(f"config editor: {cfg['editor']!r}")
-    else:
-        dbg(f"config root is {type(cfg).__name__}, not a mapping")
-    return cfg
+        dbg(f"config: read {path}")
+    config = _load_config_file(path)
+    dbg(f"config keys: {sorted(str(k) for k in config)}")
+    return config
 
 
 def get_custom_players(config: dict[str, Any]) -> list[Player]:
     players = []
-    for entry in config.get("players", []):
-        pt = PlayerType(entry.get("type", "custom"))
+    for entry in config.get("players") or []:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name", "Custom"))
+        kind = entry.get("type", "custom")
+        try:
+            player_type = PlayerType(kind)
+        except ValueError:
+            warnings.warn(f"Player {name!r} has unknown type {kind!r}; "
+                          f"treating it as custom.", UserWarning, stacklevel=2)
+            player_type = PlayerType.CUSTOM
         players.append(Player(
-            name=entry.get("name", "Custom"),
-            player_type=pt,
-            command=entry.get("command", []),
-            args=entry.get("args", []),
-            url_template=entry.get("url_template"),
-            is_default=entry.get("default", False),
+            name=name,
+            player_type=player_type,
+            command=[str(c) for c in entry.get("command") or []],
+            args=[str(a) for a in entry.get("args") or []],
+            is_default=bool(entry.get("default", False)),
         ))
     return players
 
@@ -93,8 +133,12 @@ def get_editor(config: dict[str, Any]) -> str | None:
     value = config.get("editor")
     if value is None:
         return None
-    text = str(value).strip()
-    return text or None
+    return str(value).strip() or None
+
+
+def update_check_enabled(config: dict[str, Any]) -> bool:
+    """``update-check: false`` in the config turns the launch-time check off."""
+    return config.get("update-check", True) is not False
 
 
 def _entry_meta(item: dict[str, Any]) -> EntryMeta:
@@ -105,243 +149,222 @@ def _entry_meta(item: dict[str, Any]) -> EntryMeta:
     return EntryMeta(title=opt("title"), group=opt("group"), country=opt("country"))
 
 
-def _normalize_source(entry: dict[str, Any]) -> dict[str, Any]:
-    """Normalize a source entry to the standard format.
-
-    ``urls`` may mix plain strings with ``{url, title, group, country}``
-    mappings; the mapping form gives a single stream its own display title,
-    sidebar group and table country. The two are split on the way out: ``urls``
-    becomes a flat string projection of every location, so consumers that treat
-    it as a plain URL list cannot choke on a dict -- ``set()`` in
-    :func:`_merge_iptv_urls`, handle parsing in
-    :func:`load_streamers_from_sources`, and the emptiness check in
-    ``WatchSmthnApp._load_source`` -- while ``entries`` preserves the original
-    order and carries an :class:`EntryMeta` with the optional overrides.
-    """
-    name = entry.get("name", "unknown")
-    source_type = entry.get("type", "tv")
-
-    # Handle legacy "source" (string) -> "urls" (list)
-    urls = entry.get("urls", [])
-    if not urls:
-        old_source = entry.get("source", "")
-        if old_source:
-            urls = [old_source]
-
-    # Legacy: migrate "streamers" list into urls for "st" type sources
-    if source_type == "st" and not urls:
-        streamers = entry.get("streamers", [])
-        for s in streamers:
-            if isinstance(s, str):
-                urls.append(s)
-            elif isinstance(s, dict):
-                urls.append(s.get("name", ""))
-
-    categories = entry.get("categories", source_type == "tv")
-
-    all_urls: list[str] = []
+def _normalize_entries(items: Any) -> list[dict[str, Any]]:
+    """``urls`` items, strings or ``{url, title, group, country}`` mappings,
+    as ``{"url", "meta"}`` entries with blanks dropped."""
     entries: list[dict[str, Any]] = []
-    for item in urls:
+    for item in items or []:
         if isinstance(item, dict):
-            item_url = str(item.get("url", "")).strip()
-            if not item_url:
-                continue
-            item_meta = _entry_meta(item)
+            url = str(item.get("url", "")).strip()
+            meta = _entry_meta(item)
         else:
-            item_url = str(item).strip()
-            item_meta = EntryMeta()
-            if not item_url:
-                continue
-        all_urls.append(item_url)
-        entries.append({"url": item_url, "meta": item_meta})
+            url = str(item).strip()
+            meta = EntryMeta()
+        if url:
+            entries.append({"url": url, "meta": meta})
+    return entries
 
-    return {
-        "name": name,
+
+def _set_entries(source: dict[str, Any], entries: list[dict[str, Any]]) -> None:
+    """Store entries and their flat ``urls`` projection together.
+
+    ``entries`` is what loading reads; ``urls`` is the plain string list the
+    rest of the code treats as the source's locations. They must never drift
+    apart, which is why nothing assigns either one directly.
+    """
+    source["entries"] = entries
+    source["urls"] = [e["url"] for e in entries]
+
+
+def _normalize_source(entry: dict[str, Any]) -> dict[str, Any]:
+    """A source entry in the one shape the rest of the app reads.
+
+    Folds the legacy single ``source`` URL and the legacy ``streamers`` handle
+    list into ``urls``, then splits ``urls`` into ``entries`` (with per-entry
+    :class:`EntryMeta`) and a flat string ``urls`` list.
+    """
+    source_type = entry.get("type", "tv")
+    urls = list(entry.get("urls") or [])
+    if not urls and entry.get("source"):
+        urls = [entry["source"]]
+    if source_type == "st" and not urls:
+        for streamer in entry.get("streamers") or []:
+            urls.append(streamer.get("name", "") if isinstance(streamer, dict) else streamer)
+    source = {
+        "name": str(entry.get("name", "unknown")),
         "type": source_type,
-        "urls": all_urls,
-        "entries": entries,
-        "categories": bool(categories),
+        "categories": bool(entry.get("categories", source_type == "tv")),
     }
+    _set_entries(source, _normalize_entries(urls))
+    return source
 
 
-def _merge_iptv_urls(defaults: list[dict[str, Any]], user_add: Any) -> list[dict[str, Any]]:
-    """Merge add-iptv-urls into the iptv source."""
+def _merge_iptv_urls(sources: list[dict[str, Any]], user_add: Any) -> list[dict[str, Any]]:
+    """Apply ``add-iptv-urls`` to the built-in iptv source.
+
+    A list appends and skips URLs already present; ``{override: true, urls}``
+    replaces the built-in list. Items may be strings or the same mappings
+    ``urls`` takes.
+    """
     if not user_add:
-        return defaults
-
+        return sources
     override = False
-    extra_urls: list[str] = []
-
-    if isinstance(user_add, list):
-        extra_urls = [str(u) for u in user_add]
-    elif isinstance(user_add, dict):
-        override = user_add.get("override", False)
-        extra_urls = [str(u) for u in user_add.get("urls", [])]
-
-    for source in defaults:
-        if source["name"] == "iptv":
-            if override:
-                source["urls"] = extra_urls
-            else:
-                seen = set(source["urls"])
-                for url in extra_urls:
-                    if url not in seen:
-                        source["urls"].append(url)
-                        seen.add(url)
-            break
-
-    return defaults
+    items: Any = user_add
+    if isinstance(user_add, dict):
+        override = user_add.get("override", False) is True
+        items = user_add.get("urls") or []
+    added = _normalize_entries(items if isinstance(items, list) else [items])
+    for source in sources:
+        if source["name"] != IPTV_SOURCE:
+            continue
+        if override:
+            entries = added
+        else:
+            entries = list(source["entries"])
+            seen = {e["url"] for e in entries}
+            for entry in added:
+                if entry["url"] not in seen:
+                    entries.append(entry)
+                    seen.add(entry["url"])
+        _set_entries(source, entries)
+        break
+    return sources
 
 
 def load_sources(config: dict[str, Any]) -> list[dict[str, Any]]:
-    """Load and merge sources from bundled defaults + user config.
+    """The bundled sources, then the user's, normalized.
 
-    Returns a merged list of source dicts with standardized format.
+    A user source named like a reserved or an earlier source is skipped with
+    a warning; names are compared case-insensitively, since a source's name
+    also picks its streamlink platform and "Twitch" and "twitch" would both
+    show the same handles.
     """
-    # Load bundled defaults
-    defaults: list[dict[str, Any]] = []
+    sources: list[dict[str, Any]] = []
     if BUNDLED_CONFIG.exists():
         bundled = _load_config_file(BUNDLED_CONFIG)
-        for entry in bundled.get("sources", []):
-            defaults.append(_normalize_source(entry))
+        sources = [_normalize_source(e) for e in bundled.get("sources") or []]
+    _merge_iptv_urls(sources, config.get("add-iptv-urls"))
 
-    # Apply add-iptv-urls from user config
-    user_add_iptv = config.get("add-iptv-urls")
-    if user_add_iptv:
-        defaults = _merge_iptv_urls(defaults, user_add_iptv)
-
-    # Load user sources
-    user_sources = config.get("sources", [])
-    seen_names: set[str] = {s["name"] for s in defaults}
-
-    for entry in user_sources:
+    seen = {s["name"].casefold() for s in sources}
+    for entry in config.get("sources") or []:
+        if not isinstance(entry, dict):
+            continue
         source = _normalize_source(entry)
         name = source["name"]
-
-        if name in RESERVED_SOURCE_NAMES:
+        if name.casefold() in RESERVED_SOURCE_NAMES:
             warnings.warn(
                 f"Source name '{name}' is reserved. Skipping. "
                 f"Use 'add-iptv-urls' to add URLs to the built-in iptv source.",
-                UserWarning,
-                stacklevel=2,
-            )
+                UserWarning, stacklevel=2)
             continue
-
-        if name in seen_names:
-            warnings.warn(
-                f"Duplicate source name '{name}'. Skipping. "
-                f"Please rename this source.",
-                UserWarning,
-                stacklevel=2,
-            )
+        if name.casefold() in seen:
+            warnings.warn(f"Duplicate source name '{name}'. Skipping. "
+                          f"Please rename this source.", UserWarning, stacklevel=2)
             continue
+        seen.add(name.casefold())
+        sources.append(source)
 
-        seen_names.add(name)
-        defaults.append(source)
-
-    # Legacy: handle old "playlists" format
-    if not defaults and config.get("playlists"):
-        for entry in config["playlists"]:
-            defaults.append(_normalize_source(entry))
-
-    return defaults
+    if not sources and config.get("playlists"):  # legacy top-level key
+        sources = [_normalize_source(e) for e in config["playlists"]]
+    return sources
 
 
-PLATFORM_URLS: dict[str, str] = {
-    "twitch": "https://www.twitch.tv/{name}",
-    "youtube": "https://www.youtube.com/watch?v={name}",
-    "bilibili": "https://www.bilibili.com/video/{name}",
-    "dailymotion": "https://www.dailymotion.com/video/{name}",
-    "afreecatv": "https://www.afreecatv.com/{name}",
-}
+def streamer_channels(source: dict[str, Any]) -> list[Channel]:
+    """Rows for a ``type: st`` source, one per handle, played via streamlink.
 
-
-def load_streamers_from_sources(sources: list[dict[str, Any]]) -> list[Channel]:
-    """Load streamers from source entries."""
-    channels: list[Channel] = []
-    for source in sources:
-        if source.get("type") != "st":
+    The lowercased source name picks the platform's URL pattern; an unknown
+    platform passes the handle to streamlink as written.
+    """
+    platform = source["name"].lower()
+    pattern = PLATFORM_URLS.get(platform)
+    channels = []
+    for handle in source.get("urls", []):
+        handle = str(handle).strip()
+        if not handle:
             continue
-        platform = source["name"].lower()
-        for username in source.get("urls", []):
-            username = str(username).strip()
-            if not username:
-                continue
-            url = PLATFORM_URLS.get(platform, "").format(name=username)
-            if not url:
-                url = username
-            channels.append(Channel(
-                name=username,
-                url=url,
-                group=platform.title(),
-                content_type=ContentType.OTHER,
-                extra={
-                    "streamlink": True,
-                    "platform": platform,
-                    "username": username,
-                },
-            ))
+        channels.append(Channel(
+            name=handle,
+            url=pattern.format(name=handle) if pattern else handle,
+            group=platform.title(),
+            content_type=ContentType.OTHER,
+            extra={"streamlink": True, "platform": platform, "username": handle},
+        ))
     return channels
 
 
-def _find_user_config() -> Path | None:
-    """Find the user's config file."""
-    for d in CONFIG_DIRS:
-        for name in CONFIG_FILE_NAMES:
-            p = d / name
-            if p.exists():
-                return p
-    return None
-
-
 def _load_or_create_user_config() -> tuple[Path, dict[str, Any]]:
-    """Load or create the user config, returning (path, config_data)."""
-    config_path = _find_user_config()
-    if not config_path:
-        config_dir = CONFIG_DIRS[0]
-        config_dir.mkdir(parents=True, exist_ok=True)
-        config_path = config_dir / "config.yaml"
-        config_data: dict[str, Any] = {}
-    else:
-        config_data = _load_config_file(config_path)
-    return config_path, config_data
+    path = find_config()
+    if path is None:
+        return default_config_path(), {}
+    return path, _load_config_file(path)
 
 
 def _write_config(path: Path, data: dict[str, Any]) -> None:
-    path.write_text(
-        yaml.dump(data, default_flow_style=False, sort_keys=False),
-        encoding="utf-8",
-    )
+    """Rewrite the user's config in its own format, atomically.
+
+    YAML comments do not survive a rewrite, so the first rewrite keeps the
+    original next to it as ``<name>.bak``.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.suffix == ".json":
+        text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    else:
+        text = yaml.safe_dump(data, default_flow_style=False, sort_keys=False,
+                              allow_unicode=True)
+        backup = path.with_name(path.name + ".bak")
+        if path.exists() and not backup.exists():
+            backup.write_bytes(path.read_bytes())
+    write_atomic(path, text)
 
 
-def save_handle_to_config(config: dict[str, Any], platform: str, handle: str) -> None:
-    """Append a handle to a streamer source's urls list."""
-    config_path, config_data = _load_or_create_user_config()
-    sources = config_data.setdefault("sources", [])
-    target = None
-    for s in sources:
-        if s.get("name") == platform:
-            target = s
-            break
+def write_atomic(path: Path, text: str) -> None:
+    """Replace path's contents so a crash never leaves it half written.
+
+    A symlinked file (a dotfiles repo, say) is written through, never
+    replaced by a plain file, and the file keeps its permissions; a new file
+    gets the usual umask-based mode rather than mkstemp's private 0600.
+    """
+    path = path.resolve()
+    if path.exists():
+        mode = path.stat().st_mode & 0o777
+    else:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def save_handles_to_config(platform: str, handles: list[str]) -> None:
+    """Append handles to the user's source for platform, creating it if needed."""
+    path, data = _load_or_create_user_config()
+    sources = data.setdefault("sources", [])
+    target = next((s for s in sources if isinstance(s, dict)
+                   and str(s.get("name", "")).casefold() == platform.casefold()), None)
     if target is None:
         target = {"name": platform, "type": "st", "urls": [], "categories": False}
         sources.append(target)
     urls = target.setdefault("urls", [])
-    if handle not in urls:
-        urls.append(handle)
-    _write_config(config_path, config_data)
+    for handle in handles:
+        if handle not in urls:
+            urls.append(handle)
+    _write_config(path, data)
 
 
-def save_custom_source_to_config(
-    config: dict[str, Any], entry: dict[str, Any]
-) -> None:
-    """Save a custom TV source to the user config's sources section."""
-    config_path, config_data = _load_or_create_user_config()
-    sources = config_data.setdefault("sources", [])
-    sources.append({
+def save_custom_source_to_config(entry: dict[str, Any]) -> None:
+    """Append a ``tv`` source to the user's config."""
+    path, data = _load_or_create_user_config()
+    data.setdefault("sources", []).append({
         "name": entry["name"],
         "type": "tv",
         "urls": entry.get("urls", []),
         "categories": True,
     })
-    _write_config(config_path, config_data)
+    _write_config(path, data)

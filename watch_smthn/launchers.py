@@ -57,7 +57,18 @@ def _known_install_roots() -> list[Path]:
 
 
 def resolve_executable(name: str) -> Optional[str]:
-    found = shutil.which(f"{name}.exe") or shutil.which(name)
+    """Where name runs from: PATH first, then the known Windows install paths.
+
+    Windows prefers a real ``.exe`` over a ``.cmd`` shim of the same name.
+    Under WSL the Windows PATH is visible too, so there the native Linux tool
+    is tried before its ``.exe`` twin; otherwise an installed Linux streamlink
+    would lose to the Windows one.
+    """
+    exe = f"{name}.exe"
+    if _is_windows():
+        found = shutil.which(exe) or shutil.which(name)
+    else:
+        found = shutil.which(name) or shutil.which(exe)
     if found:
         return found
     for relative in _KNOWN_INSTALL_PATHS.get(name, ()):
@@ -169,7 +180,7 @@ def discard_log(path: Optional[str]) -> None:
 
 
 _SUMMARY_HINT = re.compile(
-    r"error|fail|invalid|denied|refused|no such|unable|not found|unsupported|denied",
+    r"error|fail|invalid|denied|refused|no such|unable|not found|unsupported",
     re.I,
 )
 
@@ -319,18 +330,45 @@ def spawn(argv: list[str], *, stderr: Optional[BinaryIO] = None,
     return proc
 
 
-# Openers the app knows about, in preference order. doctor.py reports which of
-# them actually resolve, while open_url still launches the first entry directly
-# until the WSL chain of task 4 lands. Declared here so the name xdg-open stays
-# in the single file allowed to spawn it, which the regression suite asserts.
+# URL openers outside Windows, in preference order. A bare WSL install often
+# has no xdg-open, while wslview (from wslu) and explorer.exe hand the URL to
+# the Windows browser. This is the one file allowed to spawn them, which the
+# regression suite asserts.
 OPENERS: tuple[str, ...] = ("xdg-open", "wslview", "explorer.exe")
 
 
-def open_url(url: str, sink: Optional[BinaryIO] = None) -> Optional[subprocess.Popen]:
+def find_opener() -> Optional[str]:
+    """The first opener this machine has, or None."""
+    return next((name for name in OPENERS if resolve_executable(name)), None)
+
+
+class _StatusIgnored:
+    """A process whose exit status says nothing, reported as 0 once it exits.
+
+    explorer.exe exits 1 even after it hands a URL to the browser, so its
+    status would turn every successful open into a failure toast. It is still
+    polled, so it still gets reaped.
+    """
+
+    def __init__(self, proc: subprocess.Popen) -> None:
+        self.proc = proc
+        self.pid = proc.pid
+
+    def poll(self) -> Optional[int]:
+        return None if self.proc.poll() is None else 0
+
+
+def open_url(url: str, sink: Optional[BinaryIO] = None):
     if _is_windows():
         os.startfile(url)
         return None
-    return spawn(["xdg-open", url], stderr=sink)
+    # With none found, still try xdg-open so the failure names a real tool.
+    opener = find_opener() or OPENERS[0]
+    dbg(f"open_url: {opener} {url}")
+    proc = spawn([opener, url], stderr=sink)
+    if opener == "explorer.exe" and proc is not None:
+        return _StatusIgnored(proc)
+    return proc
 
 
 def open_in_editor(path: Path, editor: Optional[str] = None) -> Optional[subprocess.Popen]:

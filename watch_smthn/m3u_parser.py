@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Optional
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
+from . import __version__
 from .models import Channel, ContentType, EntryMeta, Playlist
 
+FETCH_TIMEOUT = 15
+# Some playlist hosts refuse urllib's default agent outright.
+USER_AGENT = f"watch-smthn/{__version__}"
 
-EXTINF_RE = re.compile(r'^#EXTINF:(-?\d+)\s*(.*)$', re.DOTALL)
 ATTR_RE = re.compile(r'([\w-]+)=["\']([^"\']*)["\']')
 HLS_TAG_RE = re.compile(r'^#EXT-X-', re.MULTILINE)
 
@@ -27,8 +29,8 @@ def _parse_content_type(group: str) -> ContentType:
         ContentType.KIDS: ("kid", "child", "cartoon", "nick", "animation"),
         ContentType.DOCUMENTARY: ("docu", "discovery", "nat geo"),
         ContentType.EDUCATION: ("education", "learn", "school"),
-        ContentType.COMEDY: ("comedy"),
-        ContentType.CULTURE: ("culture"),
+        ContentType.COMEDY: ("comedy",),
+        ContentType.CULTURE: ("culture",),
         ContentType.RELAX: ("relax", "travel", "outdoor"),
         ContentType.RELIGIOUS: ("religious", "faith"),
         ContentType.LIFESTYLE: ("lifestyle", "cooking", "family"),
@@ -195,7 +197,8 @@ def load_remote_playlist(
 ) -> Playlist:
     if not name:
         name = url.split("/")[-1].split("?")[0] or "Remote"
-    with urlopen(url, timeout=15) as resp:
+    request = Request(url, headers={"User-Agent": USER_AGENT})
+    with urlopen(request, timeout=FETCH_TIMEOUT) as resp:
         content = resp.read().decode("utf-8", errors="replace")
     if _is_hls(content):
         return _stream_playlist(url, name, meta)
@@ -208,3 +211,33 @@ def load_playlist_auto(
     if source.startswith("http://") or source.startswith("https://"):
         return load_remote_playlist(source, name, meta)
     return load_playlist(source, name, meta)
+
+
+def name_from_url(url: str) -> str:
+    """A readable row name for a bare stream URL: its file name, tidied."""
+    segment = url.split("/")[-1].split("?")[0]
+    for ext in (".m3u8", ".m3u", ".mp4", ".ts"):
+        if segment.endswith(ext):
+            segment = segment[: -len(ext)]
+            break
+    return segment.replace("_", " ").replace("-", " ").strip().title() or "Channel"
+
+
+def direct_channel(url: str, source_name: str, meta: EntryMeta | None = None) -> Channel:
+    """One row standing in for a URL that loaded no channel list.
+
+    Used when the fetch fails or returns nothing parseable, so a direct stream
+    link still shows up and plays. ``meta`` fills the cells as it would for an
+    HLS row, and the group falls back to the source name unless that would
+    repeat the row's own name.
+    """
+    meta = meta or EntryMeta()
+    row_name = meta.title or name_from_url(url)
+    group = meta.group or ("" if row_name == source_name else source_name)
+    return Channel(
+        name=row_name,
+        url=url,
+        group=group,
+        country=meta.country or "",
+        extra={"source": source_name, "direct": True},
+    )

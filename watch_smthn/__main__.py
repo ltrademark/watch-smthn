@@ -6,7 +6,7 @@ import argparse
 import os
 import sys
 
-from .app import WatchSmthnApp
+from . import __version__
 from .debug import dbg, setup_debug
 
 
@@ -31,6 +31,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="report what this installation can find, then exit",
     )
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help="install the newest release, if there is one, then exit",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
 
@@ -44,8 +50,11 @@ def main(argv: list[str] | None = None) -> None:
     if args.doctor:
         from .doctor import run_doctor
         sys.exit(run_doctor())
-    app = WatchSmthnApp()
-    app.run()
+    if args.update:
+        from .updater import run_update
+        sys.exit(run_update())
+    from .app import WatchSmthnApp
+    WatchSmthnApp().run()
 
 
 if __name__ == "__main__":

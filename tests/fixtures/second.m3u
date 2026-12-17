@@ -1,0 +1,7 @@
+#EXTM3U
+#EXTINF:-1 tvg-country="JP" group-title="Anime",Zeta Anime
+http://example.invalid/zeta/index.m3u8
+#EXTINF:-1 tvg-country="BR" group-title="Movies",Alpha Movies
+http://example.invalid/alpha/index.m3u8
+#EXTINF:-1 tvg-country="CA" group-title="Movies",Maple Cinema
+http://example.invalid/maple/index.m3u8

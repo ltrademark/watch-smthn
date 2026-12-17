@@ -5,8 +5,36 @@ from pathlib import Path
 warnings.filterwarnings("ignore")
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]))
 
+# The suite never touches the real home directory or the network: config and
+# favorites paths are computed from the home directory at import time, so it
+# is swapped for a sandbox before watch_smthn is imported, and every source
+# points at local fixture files.
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+SANDBOX_HOME = Path(tempfile.mkdtemp(prefix="watch-smthn-home-"))
+os.environ["HOME"] = os.environ["USERPROFILE"] = str(SANDBOX_HOME)
+os.environ["WATCH_SMTHN_NO_UPDATE_CHECK"] = "1"
+(SANDBOX_HOME / ".config" / "watch-smthn").mkdir(parents=True)
+(SANDBOX_HOME / ".config" / "watch-smthn" / "config.yaml").write_text(f"""
+add-iptv-urls:
+  override: true
+  urls:
+    - {FIXTURES / "channels.m3u"}
+sources:
+  - name: Local Mix
+    type: tv
+    urls:
+      - {FIXTURES / "second.m3u"}
+      - url: {FIXTURES / "stream.m3u8"}
+        title: Titled Stream
+        country: JP
+  - name: Twitch
+    type: st
+    urls: [streamerone, streamertwo]
+""", encoding="utf-8")
+
 import watch_smthn.app as appmod
-from watch_smthn.app import WatchSmthnApp, _HEADER_NAMES
+from watch_smthn.app import WatchSmthnApp
+from watch_smthn.catalog import HEADER_NAMES as _HEADER_NAMES
 from watch_smthn.config import load_config, load_sources, _normalize_source, _merge_iptv_urls
 from watch_smthn.favorites import toggle_favorite
 from watch_smthn.models import EntryMeta
@@ -38,7 +66,7 @@ def active(app):
 
 
 def labels(app):
-    return [it["label"] for it in app._source_items]
+    return [s["name"] for s in app.sources]
 
 
 def rows(app):
@@ -47,9 +75,7 @@ def rows(app):
 
 
 def select(app, label):
-    idx = next(i for i, it in enumerate(app._source_items) if it["label"] == label)
-    app.current_source_label = label
-    app._load_source_group(app._source_items[idx]["indices"])
+    app.select_source(labels(app).index(label))
 
 
 async def settle(pilot, predicate, timeout=45.0, interval=0.25):
@@ -335,7 +361,10 @@ def unit_launchers():
           fake.calls["args"] == (["mpv", "--no-terminal", url],),
           str(fake.calls["args"]))
 
-    with patched(L, "subprocess", fake), patched(L.sys, "platform", "linux"):
+    with patched(L, "subprocess", fake), patched(L.sys, "platform", "linux"), \
+            patched(L, "_known_install_roots", lambda: []), \
+            patched(L.shutil, "which",
+                    lambda name: "/usr/bin/xdg-open" if name == "xdg-open" else None):
         L.open_url("https://example.com/watch")
     check("J open_url on unix uses xdg-open",
           fake.calls["args"] == (["xdg-open", "https://example.com/watch"],),
@@ -376,7 +405,10 @@ def unit_launchers():
           str(fake.calls["args"]))
 
     browser = Player(name="Open in browser", player_type=PlayerType.WEB)
-    with patched(L, "subprocess", fake), patched(L.sys, "platform", "linux"):
+    with patched(L, "subprocess", fake), patched(L.sys, "platform", "linux"), \
+            patched(L, "_known_install_roots", lambda: []), \
+            patched(L.shutil, "which",
+                    lambda name: "/usr/bin/xdg-open" if name == "xdg-open" else None):
         launch_player(browser, "https://example.com/watch")
     check("J browser player on unix routes through open_url",
           fake.calls["args"] == (["xdg-open", "https://example.com/watch"],),
@@ -492,7 +524,7 @@ def unit_config_overrides():
           not any(t in str(fake.calls["args"]) for t in ("kitty", "xterm", "alacritty")),
           str(fake.calls["args"]))
 
-    from watch_smthn.streamers import build_streamlink_command
+    from watch_smthn.players import build_streamlink_command
 
     sl = "C:\\Program Files\\Streamlink\\bin\\streamlink.exe"
     with patched(L.sys, "platform", "linux"):
@@ -619,8 +651,7 @@ def unit_url_validation():
     argv = []
     twitch = Channel(name="Twitch", url="https://www.twitch.tv/example",
                      extra={"streamlink": True})
-    with patched(appmod, "load_config",
-                 lambda: {"player_paths": {"streamlink": "/opt/sl/streamlink"}}), \
+    with patched(bare_app, "config", {"player_paths": {"streamlink": "/opt/sl/streamlink"}}), \
             patched(appmod, "spawn",
                     lambda cmd, **kw: argv.append(cmd) or "PROC"), \
             patched(bare_app, "_watch_launch", lambda *a, **k: None), \
@@ -635,8 +666,7 @@ def unit_url_validation():
         argv.append(cmd)
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-    with patched(appmod, "load_config",
-                 lambda: {"player_paths": {"streamlink": "/opt/sl/gone"}}), \
+    with patched(bare_app, "config", {"player_paths": {"streamlink": "/opt/sl/gone"}}), \
             patched(appmod, "spawn", missing_streamlink), \
             patched(bare_app, "notify", capture):
         bare_app._launch(twitch, mpv)
@@ -909,6 +939,184 @@ def unit_windows_editor():
           str(Path("/mnt/c/Windows")) in roots, str(roots))
 
 
+def unit_fixes():
+    print("\n[V] refactor bug fixes")
+    import json
+    import yaml
+    import watch_smthn.config as C
+    import watch_smthn.launchers as L
+    from watch_smthn import catalog
+    from watch_smthn.m3u_parser import _parse_content_type
+    from watch_smthn.models import Channel, ContentType, Player, PlayerType
+
+    check("V a group with no keyword is not Comedy",
+          _parse_content_type("Weather") is ContentType.OTHER,
+          str(_parse_content_type("Weather")))
+    check("V comedy and culture still classify",
+          _parse_content_type("Comedy") is ContentType.COMEDY
+          and _parse_content_type("Culture") is ContentType.CULTURE)
+
+    def iptv(config):
+        return next(s for s in C.load_sources(config) if s["name"] == "iptv")
+
+    added = iptv({"add-iptv-urls": ["http://x/extra.m3u"]})
+    check("V add-iptv-urls reaches the entries the loader reads",
+          [e["url"] for e in added["entries"]][-1] == "http://x/extra.m3u"
+          and added["urls"] == [e["url"] for e in added["entries"]],
+          str(added["urls"]))
+    replaced = iptv({"add-iptv-urls": {"override": True, "urls": [
+        {"url": "http://x/only.m3u", "title": "Only"}]}})
+    check("V override replaces the entries and keeps per-entry meta",
+          [(e["url"], e["meta"].title) for e in replaced["entries"]]
+          == [("http://x/only.m3u", "Only")], str(replaced["entries"]))
+
+    sources = C.load_sources({"sources": [
+        {"name": "Twitch", "type": "st", "urls": ["a"]},
+        {"name": "twitch", "type": "st", "urls": ["b"]},
+        {"name": "IPTV", "type": "tv", "urls": ["http://x/y.m3u"]}]})
+    check("V source names are unique regardless of case",
+          [s["name"] for s in sources] == ["iptv", "Twitch"],
+          str([s["name"] for s in sources]))
+
+    players = C.get_custom_players({"players": [
+        {"name": "Odd", "type": "not-a-type", "command": ["odd"]},
+        {"name": "Mine", "type": "custom", "command": ["mine", "--x"], "args": ["--y"]}]})
+    check("V an unknown player type falls back to custom instead of crashing",
+          players[0].player_type is PlayerType.CUSTOM, str(players[0]))
+    check("V custom players pass their args before the URL",
+          players[1].build_command("http://u") == ["mine", "--x", "--y", "http://u"],
+          str(players[1].build_command("http://u")))
+    check("V built-in players keep their own args",
+          Player(name="MPV", player_type=PlayerType.MPV, command=["/x/mpv"],
+                 args=["--a"]).build_command("http://u") == ["/x/mpv", "--a", "http://u"])
+
+    tmp = Path(tempfile.mkdtemp(prefix="cfg-"))
+    with patched(C, "CONFIG_DIRS", [tmp]):
+        (tmp / "config.yaml").write_text("sources: [unclosed\n", encoding="utf-8")
+        try:
+            C.load_config()
+            raised = False
+        except C.ConfigError:
+            raised = True
+        check("V an unparseable config raises ConfigError", raised)
+        (tmp / "config.yaml").write_text("- just\n- a list\n", encoding="utf-8")
+        try:
+            C.load_config()
+            raised = False
+        except C.ConfigError:
+            raised = True
+        check("V a config whose root is not a mapping raises ConfigError", raised)
+
+        (tmp / "config.yaml").write_text(
+            "# my notes\nsources:\n  - name: twitch\n    type: st\n    urls: [one]\n",
+            encoding="utf-8")
+        C.save_handles_to_config("Twitch", ["two", "one"])
+        data = yaml.safe_load((tmp / "config.yaml").read_text(encoding="utf-8"))
+        check("V handles join an existing source whatever its case",
+              data["sources"] == [{"name": "twitch", "type": "st", "urls": ["one", "two"]}],
+              str(data["sources"]))
+        check("V the first rewrite keeps the commented original as .bak",
+              "# my notes" in (tmp / "config.yaml.bak").read_text(encoding="utf-8"))
+
+        (tmp / "config.yaml").unlink()
+        (tmp / "config.json").write_text('{"sources": []}', encoding="utf-8")
+        C.save_custom_source_to_config({"name": "Mine", "urls": ["http://x/y.m3u"]})
+        text = (tmp / "config.json").read_text(encoding="utf-8")
+        try:
+            data = json.loads(text)
+            ok = data["sources"][0]["name"] == "Mine"
+        except ValueError:
+            ok = False
+        check("V a JSON config stays JSON after a save", ok, text[:80])
+
+    if os.name != "nt":
+        real_dir = Path(tempfile.mkdtemp(prefix="dotfiles-"))
+        real = real_dir / "favorites.json"
+        real.write_text("[]", encoding="utf-8")
+        real.chmod(0o640)
+        link = Path(tempfile.mkdtemp(prefix="cfglink-")) / "favorites.json"
+        link.symlink_to(real)
+        C.write_atomic(link, '["x"]')
+        check("V an atomic write goes through a symlink, not over it",
+              link.is_symlink() and real.read_text(encoding="utf-8") == '["x"]',
+              f"link={link.is_symlink()}")
+        check("V an atomic write keeps the file's permissions",
+              (real.stat().st_mode & 0o777) == 0o640, oct(real.stat().st_mode & 0o777))
+        fresh = real_dir / "new.json"
+        C.write_atomic(fresh, "{}")
+        check("V a new file is not left private (mkstemp's 0600)",
+              (fresh.stat().st_mode & 0o777) != 0o600, oct(fresh.stat().st_mode & 0o777))
+
+    class FakeSubprocess:
+        DEVNULL = "DEVNULL"
+
+        def __init__(self):
+            self.calls = []
+
+        def Popen(self, *args, **kwargs):
+            self.calls.append(args[0])
+            return "PROC"
+
+    fake = FakeSubprocess()
+    with patched(L, "subprocess", fake), patched(L.sys, "platform", "linux"), \
+            patched(L, "_known_install_roots", lambda: []), \
+            patched(L.shutil, "which",
+                    lambda name: "/usr/bin/wslview" if name == "wslview" else None):
+        L.open_url("https://example.com/w")
+    both = {"streamlink": "/usr/bin/streamlink",
+            "streamlink.exe": "/mnt/c/Program Files/Streamlink/bin/streamlink.exe"}
+    with patched(L.sys, "platform", "linux"), patched(L.shutil, "which", both.get):
+        got = L.resolve_executable("streamlink")
+    check("V under WSL a native tool wins over its Windows .exe",
+          got == "/usr/bin/streamlink", str(got))
+    with patched(L.sys, "platform", "linux"), patched(L, "_known_install_roots", lambda: []), \
+            patched(L.shutil, "which", {"explorer.exe": "/mnt/c/Windows/explorer.exe"}.get):
+        got = L.resolve_executable("explorer.exe")
+    check("V a name that already ends in .exe still resolves",
+          got == "/mnt/c/Windows/explorer.exe", str(got))
+    check("V open_url falls through to wslview when xdg-open is absent",
+          fake.calls == [["wslview", "https://example.com/w"]], str(fake.calls))
+
+    class ExitsOne:
+        pid = 42
+
+        def poll(self):
+            return 1
+
+    class ExplorerSubprocess(FakeSubprocess):
+        def Popen(self, *args, **kwargs):
+            self.calls.append(args[0])
+            return ExitsOne()
+
+    fake = ExplorerSubprocess()
+    with patched(L, "subprocess", fake), patched(L.sys, "platform", "linux"), \
+            patched(L, "_known_install_roots", lambda: []), \
+            patched(L.shutil, "which",
+                    lambda name: "/mnt/c/Windows/explorer.exe" if name == "explorer.exe" else None):
+        proc = L.open_url("https://example.com/w")
+    check("V explorer.exe's exit status 1 is not reported as a failure",
+          fake.calls == [["explorer.exe", "https://example.com/w"]] and proc.poll() == 0,
+          f"calls={fake.calls} poll={proc.poll()}")
+
+    chans = [Channel(name="b", url="u1", group="News", country="US"),
+             Channel(name="A", url="u2", group="kids", country="PH",
+                     content_type=ContentType.KIDS, favorite=True),
+             Channel(name="c", url="u3", group="", country="us", language="English")]
+    check("V categories pin Favorites and All, then sort A-Z",
+          catalog.categories(chans) == [catalog.FAVORITES, catalog.ALL, "Kids", "kids",
+                                         "News", "Other"],
+          str(catalog.categories(chans)))
+    check("V country: matches exactly, case-insensitively",
+          [c.name for c in catalog.filter_channels(chans, catalog.ALL, "country:us")]
+          == ["b", "c"])
+    check("V lang: and the Favorites category filter",
+          [c.name for c in catalog.filter_channels(chans, catalog.ALL, "lang:eng")] == ["c"]
+          and [c.name for c in catalog.filter_channels(chans, catalog.FAVORITES, "")]
+          == ["A"])
+    check("V default order is A-Z by name, case-folded",
+          [c.name for c in catalog.order_channels(chans)] == ["A", "b", "c"])
+
+
 def unit_doctor():
     print("\n[T] dependency report (--doctor)")
     import io
@@ -925,6 +1133,7 @@ def unit_doctor():
     def report(which, config=None):
         out = io.StringIO()
         with patched(D, "load_config", lambda: config or {}), \
+                patched(L, "_known_install_roots", lambda: []), \
                 patched(D, "_config_path", lambda: (Path("/tmp/doctor-config.yaml"), False)), \
                 patched(D, "FAVORITES_FILE", Path("/tmp/doctor-favorites.json")), \
                 patched(L.shutil, "which", which), \
@@ -1248,6 +1457,84 @@ async def session_main():
         check("R the player log is cleaned up afterwards",
               not Path(log).exists(), log)
 
+        print("\n[X] add-source dialog refuses names the config would skip")
+        from watch_smthn.screens import AddSourceScreen
+        from textual.widgets import Input
+        dismissed = []
+        screen = AddSourceScreen({"iptv": "tv", "local mix": "tv", "twitch": "st"})
+        await app.push_screen(screen, dismissed.append)
+        await pilot.pause(0.2)
+        screen.selected_platform = "custom"
+        screen._show_platform()
+        screen.query_one("#source-name-input", Input).value = "LOCAL MIX"
+        screen.query_one("#url-list .entry-input", Input).value = "http://x/y.m3u"
+        with patched(screen, "notify", capture):
+            notes.clear()
+            screen.on_save()
+        check("X a duplicate name keeps the dialog open with a reason",
+              not dismissed and any("already exists" in n for n in notes), str(notes))
+        screen.query_one("#source-name-input", Input).value = "IPTV"
+        with patched(screen, "notify", capture):
+            screen.on_save()
+        check("X the reserved name is refused too", not dismissed)
+        screen.query_one("#source-name-input", Input).value = "Brand New"
+        screen.on_save()
+        await pilot.pause(0.2)
+        check("X a fresh name is accepted",
+              dismissed and dismissed[-1]["name"] == "Brand New", str(dismissed))
+        screen = AddSourceScreen({"youtube": "tv"})
+        await app.push_screen(screen, dismissed.append)
+        await pilot.pause(0.2)
+        screen.selected_platform = "youtube"
+        screen._show_platform()
+        screen.query_one("#handle-list .entry-input", Input).value = "someone"
+        with patched(screen, "notify", capture):
+            notes.clear()
+            screen.on_save()
+        check("X handles are refused for a platform name a playlist source holds",
+              len(dismissed) == 1 and any("rename it" in n for n in notes), str(notes))
+        screen.dismiss(None)
+        await pilot.pause(0.2)
+
+        print("\n[W] loading, focus and streamlink without players")
+        before = list(app.all_channels)
+        stale = app._load_generation - 1
+        app._show_channels([Channel(name="Stale", url="http://x/stale")], stale)
+        check("W a load for a source already left is dropped",
+              app.all_channels == before, f"{len(app.all_channels)} rows")
+
+        select(app, "Twitch")
+        await settle(pilot, lambda: active(app) == ["Twitch"])
+        launched = []
+        with patched(app, "available_players", []), \
+                patched(appmod, "spawn", lambda cmd, **kw: launched.append(cmd) or None), \
+                patched(app, "notify", capture):
+            app.query_one("#channel-table", DataTable).move_cursor(row=0)
+            app.action_play_selected()
+        check("W a streamlink row plays even with no player installed",
+              launched and launched[0][1].startswith("https://www.twitch.tv/"),
+              str(launched))
+
+        search = app.query_one("#search-bar")
+        search.focus()
+        search.value = "abc"
+        await pilot.press("end")
+        await pilot.press("left")
+        check("W left moves the cursor in the search box instead of the focus",
+              app.focused is search and search.cursor_position == 2,
+              f"focused={getattr(app.focused, 'id', None)} pos={search.cursor_position}")
+        app.action_clear_search()
+        await pilot.press("left")
+        check("W left from the table still reaches the sidebar",
+              getattr(app.focused, "id", None) in ("source-list", "category-list"),
+              str(getattr(app.focused, "id", None)))
+        app.query_one("#channel-table", DataTable).focus()
+        plays = []
+        with patched(app, "action_play_selected", lambda: plays.append(1)):
+            await pilot.press("enter")
+        check("W enter on the table plays the row exactly once",
+              plays == [1], str(plays))
+
 
 def fake_config(extra_sources=None, twitch_urls=None):
     cfg = copy.deepcopy(load_config())
@@ -1262,8 +1549,8 @@ def fake_config(extra_sources=None, twitch_urls=None):
     return cfg
 
 
-appmod.save_custom_source_to_config = lambda cfg, entry: None
-appmod.save_handle_to_config = lambda cfg, platform, handle: None
+appmod.save_custom_source_to_config = lambda entry: None
+appmod.save_handles_to_config = lambda platform, handles: None
 
 
 async def add_source_main():
@@ -1464,6 +1751,7 @@ async def main():
     unit_detach()
     unit_player_log()
     unit_windows_editor()
+    unit_fixes()
     unit_doctor()
     unit_launcher()
     await session_main()

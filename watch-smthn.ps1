@@ -4,16 +4,20 @@
 #
 # Downloads the source archive from GitHub into a fixed directory and runs the
 # project's own install.ps1 inside it, so the one-liner and a git checkout end
-# in the same place. Re-running it refreshes the source and reinstalls.
+# in the same place. The archive is the newest vX.Y.Z release tag (falling back
+# to master if no tag can be found). Re-running it refreshes the source and
+# reinstalls; an existing .venv / .venv-win is carried over so updates do not
+# rebuild them. `watch-smthn --update` re-runs this script.
 #
 # Overrides, mostly for testing:
 #   WATCH_SMTHN_HOME         install directory (default: %LOCALAPPDATA%\watch-smthn)
-#   WATCH_SMTHN_ARCHIVE_URL  source archive, .zip with a single top directory
+#   WATCH_SMTHN_ARCHIVE_URL  source archive, .zip with a single top directory;
+#                            skips the release lookup entirely
 
 $repo = 'ltrademark/watch-smthn'
 $target = if ($env:WATCH_SMTHN_HOME) { $env:WATCH_SMTHN_HOME } else { Join-Path $env:LOCALAPPDATA 'watch-smthn' }
 $target = $target.TrimEnd('\', '/')
-$archive = if ($env:WATCH_SMTHN_ARCHIVE_URL) { $env:WATCH_SMTHN_ARCHIVE_URL } else { "https://github.com/$repo/archive/refs/heads/master.zip" }
+$archive = $env:WATCH_SMTHN_ARCHIVE_URL
 
 # Saved and restored so an iex run leaves the caller's preference untouched.
 $previousPreference = $ErrorActionPreference
@@ -21,6 +25,25 @@ $ErrorActionPreference = 'Stop'
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("watch-smthn-" + [System.IO.Path]::GetRandomFileName())
 $code = 1
 try {
+    if (-not $archive) {
+        $tag = $null
+        try {
+            $tags = Invoke-RestMethod -UseBasicParsing -Headers @{ 'Accept' = 'application/vnd.github+json'; 'User-Agent' = 'watch-smthn-installer' } -Uri "https://api.github.com/repos/$repo/tags?per_page=100"
+            $tag = $tags | Where-Object { $_.name -match '^v\d+\.\d+\.\d+$' } |
+                Sort-Object { [version]($_.name.Substring(1)) } -Descending |
+                Select-Object -First 1 -ExpandProperty name
+        } catch {
+            $tag = $null
+        }
+        if ($tag) {
+            Write-Host "installing release $tag"
+            $archive = "https://github.com/$repo/archive/refs/tags/$tag.zip"
+        } else {
+            Write-Host 'could not find a release tag; falling back to master'
+            $archive = "https://github.com/$repo/archive/refs/heads/master.zip"
+        }
+    }
+
     New-Item -ItemType Directory -Path $tmp | Out-Null
     $zip = Join-Path $tmp 'source.zip'
     Invoke-WebRequest -Uri $archive -OutFile $zip -UseBasicParsing
@@ -41,6 +64,15 @@ try {
     } else {
         if (Test-Path $target) {
             Write-Host "refreshing $target"
+            # Keep the environments so an update does not rebuild them.
+            foreach ($venv in '.venv', '.venv-win') {
+                $old = Join-Path $target $venv
+                if (Test-Path $old) {
+                    $new = Join-Path $src.FullName $venv
+                    if (Test-Path $new) { Remove-Item -Recurse -Force $new }
+                    Move-Item -Path $old -Destination $new
+                }
+            }
             Remove-Item -Recurse -Force $target
         }
         $parent = Split-Path -Parent $target
@@ -49,6 +81,9 @@ try {
         }
         Move-Item -Path $src.FullName -Destination $target
         Write-Host "downloaded to $target"
+        # Marks the directory as one this script manages; `watch-smthn --update`
+        # refuses to replace a directory without it.
+        Set-Content -Path (Join-Path $target '.watch-smthn-install') -Value "installed by watch-smthn.ps1 from $archive"
     }
 
     # A child process keeps install.ps1's Set-Location and exit out of this

@@ -1,6 +1,25 @@
+# Python
 __pycache__/
 *.pyc
+
+# Virtual environments (one per platform, see install.sh / install.ps1)
 .venv/
 .venv-win/
-.claude/
+
+# Build output
+build/
+dist/
+*.egg-info/
+
+# Test and tooling artifacts (the suites under tests/ stay tracked: CI runs them)
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.log
+*.bak
+
+# Personal notes
 TODO.md

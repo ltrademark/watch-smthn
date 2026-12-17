@@ -28,7 +28,7 @@ Windows, from PowerShell, one line (no git needed):
 irm https://raw.githubusercontent.com/ltrademark/watch-smthn/master/watch-smthn.ps1 | iex
 ```
 
-Each one-liner downloads the source archive from GitHub into `~/.local/share/watch-smthn` (Windows: `%LOCALAPPDATA%\watch-smthn`) and runs the same installer a checkout gives you, so both routes end in the same place; the tree is identical, only its root differs, which is how the by-hand paths below work with the location swapped. Re-run the one-liner to update. It executes code from this repository without asking; download the script and read it first if you would rather not pipe it.
+Each one-liner downloads the source archive from GitHub into `~/.local/share/watch-smthn` (Windows: `%LOCALAPPDATA%\watch-smthn`) and runs the same installer a checkout gives you, so both routes end in the same place; the tree is identical, only its root differs, which is how the by-hand paths below work with the location swapped. It installs the newest release (a `vX.Y.Z` tag), or `master` while the repository has no release yet. Re-running it refreshes the source and keeps the existing venv, so it doubles as an update; see [Updating](#updating) for the shorter way. It executes code from this repository without asking; download the script and read it first if you would rather not pipe it.
 
 With git, which is what you want if you plan to contribute:
 
@@ -63,13 +63,25 @@ python3 -m venv .venv
 
 **Which terminal.** Tested in Windows Terminal (PowerShell and WSL tabs) and plain Linux terminals. Classic conhost, the legacy Windows console, is unsupported: its raster font mangles the TUI's box drawing and emoji. Use Windows Terminal.
 
+### Updating
+
+```bash
+watch-smthn --update
+```
+
+A one-liner install checks GitHub for a newer release once a day when the app starts, and says so in a notification. `--update` installs it: on Linux and WSL it hands over to the installer in the same terminal, while on Windows it finishes in a new PowerShell window, because the running `watch-smthn.exe` cannot replace itself. A git checkout is never modified; the notice and `--update` tell you to `git pull` instead.
+
+To turn the launch-time check off, put `update-check: false` in the config or set `WATCH_SMTHN_NO_UPDATE_CHECK=1`. `--update` always checks.
+
+**Publishing a release** (maintainers): bump `__version__` in `watch_smthn/__init__.py`, merge, then push a matching tag, for example `git tag v0.2.0 && git push origin v0.2.0`. CI fails a tag that does not match `__version__`. Installs from before 0.2.0 have no updater, so they need the one-liner re-run once.
+
 ### Checking an installation
 
 ```bash
 watch-smthn --doctor
 ```
 
-One fact per line: where the config and favorites files are, which command `watch-smthn` resolves to and whether this shell can reach it, what each player resolved to, which editor `ctrl+e` will use, the URL opener, and whether `streamlink` is present. It creates no files, launches nothing, and exits non-zero only when no player at all was found, which is what the install scripts key their hints off. The output is safe to paste into a bug report.
+One fact per line: the version and how it was installed, where the config and favorites files are, which command `watch-smthn` resolves to and whether this shell can reach it, what each player resolved to, which editor `ctrl+e` will use, the URL opener, and whether `streamlink` is present. It creates no files, launches nothing, and exits non-zero only when no player at all was found, which is what the install scripts key their hints off. The output is safe to paste into a bug report.
 
 By hand, without the command on `PATH`: `.venv/bin/watch-smthn --doctor`.
 
@@ -149,6 +161,7 @@ Favorites are stored separately at `~/.config/watch-smthn/favorites.json`. The a
 | `player_paths`  | Absolute paths for players that discovery misses.           |
 | `editor`        | The editor `ctrl+e` opens the config in.                    |
 | `add-iptv-urls` | Extra playlist URLs merged into the built-in `iptv` source. |
+| `update-check`  | `false` turns off the launch-time check for a new release.  |
 
 Anything else in the file is ignored.
 
@@ -215,13 +228,12 @@ players:
 | Key            | Type                                                                    | Default  | Notes                                                                                                 |
 | -------------- | ----------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------- |
 | `name`         | str                                                                     | `Custom` | Shown in the player picker.                                                                           |
-| `type`         | one of `mpv`, `vlc`, `ffplay`, `iptv`, `sling`, `plex`, `web`, `custom` | `custom` | Chooses how the command is built.                                                                     |
+| `type`         | one of `mpv`, `vlc`, `ffplay`, `iptv`, `sling`, `plex`, `web`, `custom` | `custom` | `web` opens the browser; every other type runs `command`. An unknown type is treated as `custom`.     |
 | `command`      | list of str                                                             | `[]`     | Executable plus any fixed leading arguments. Empty means the `type` itself is used as the executable. |
-| `args`         | list of str                                                             | `[]`     | Extra arguments inserted before the URL.                                                              |
-| `url_template` | str                                                                     | unset    | Read from the file and stored, but never used when building a command.                                |
+| `args`         | list of str                                                             | `[]`     | Extra arguments inserted after `command` and before the URL.                                          |
 | `default`      | bool                                                                    | `false`  | Marks this as the preferred player.                                                                   |
 
-Four players are built in: MPV (default), VLC, ffplay, and Open in browser. The browser player shells out to `xdg-open`. A player only appears in the picker if its command is found on `PATH`, which is why an empty `command` list plus a `custom` type never shows up.
+Four players are built in: MPV (default), VLC, ffplay, and Open in browser. The browser player uses the system default browser: `os.startfile` on Windows, otherwise the first of `xdg-open`, `wslview` and `explorer.exe` that is installed, so a bare WSL install still reaches the Windows browser. A player only appears in the picker if its command is found on `PATH`, which is why an empty `command` list plus a `custom` type never shows up.
 
 ### player_paths
 
@@ -262,16 +274,19 @@ add-iptv-urls:
     - https://example.com/playlist.m3u8
 ```
 
-A plain list appends and deduplicates. The mapping form takes `override` and `urls`, and only `override: true` clears the existing entries. This key has no effect on any other source.
+A plain list appends and deduplicates. The mapping form takes `override` and `urls`, and only `override: true` clears the existing entries. Items can be plain URLs or the same `url`/`title`/`group`/`country` mappings `urls` takes. This key has no effect on any other source.
 
 ### Reserved names and gotchas
 
 - `iptv` is reserved. It always exists as a bundled source, so a user source with that name is dropped with a warning.
-- `type: st` sources ignore the player picker. They always launch through `streamlink <url> best`, so `streamlink` must be installed for those rows to play.
+- Source names are unique regardless of case: a second `twitch` after `Twitch` is dropped with a warning.
+- `type: st` sources ignore the player picker. They always launch through `streamlink <url> best`, so `streamlink` must be installed for those rows to play, and no other player has to be.
 - The platform for an `st` source is the source name lowercased, matched against Twitch, YouTube, Bilibili, Dailymotion, and AfreecaTV. An unmatched name still works; the handle is passed to streamlink as-is.
 - Search parameters are `country:`, `lang:`, and `group:`. Plain text matches name, group, content type, country, and language.
 
 ### Editing
+
+Adding a source from the app rewrites the config file in its own format (YAML or JSON). YAML comments do not survive that, so the first rewrite saves the original next to it as `config.yaml.bak`. A config that fails to parse is reported in a notification and the app runs on the bundled defaults until it is fixed and reloaded.
 
 `ctrl+e` opens the config file in your default editor, creating `~/.config/watch-smthn/config.yaml` from the bundled default if it does not exist yet. `ctrl+r` reloads the config without restarting the application. The editor is picked from `editor` in the config, then, on Windows, the file association for the file and then the known install locations of `code`, `notepad++` and `notepad`; elsewhere `VISUAL`, then `EDITOR`, then `nano`.
 
@@ -279,20 +294,26 @@ A plain list appends and deduplicates. The mapping form takes `override` and `ur
 
 ```bash
 .venv/bin/python tests/regression.py
+.venv/bin/python tests/updater.py
 ```
 
-The suite is a single script using `asyncio` and Textual's own headless `run_test`, so no test framework needs installing. It prints a pass count and exits nonzero on any failure.
+Each suite is a single script, using `asyncio` and Textual's own headless `run_test`, so no test framework needs installing. They print a pass count and exit nonzero on any failure. Both are hermetic: the regression suite points the home directory at a temporary sandbox and loads the playlists in `tests/fixtures`, so it never reads or writes your real config or favorites and never touches the network.
 
 ## Project layout
 
-- `watch_smthn/app.py`: Textual app with layout, CSS, sidebar, table, search, and the loading pipeline.
+- `watch_smthn/app.py`: the main screen, wiring widgets to the rules below; `app.tcss` holds its CSS.
+- `watch_smthn/screens.py`: the player picker and Add Source dialogs.
+- `watch_smthn/widgets.py`, `theme.py`: the channel table, panel borders, and colours.
+- `watch_smthn/catalog.py`: loading a source's rows, then filtering, ordering, and categories. No Textual import.
 - `watch_smthn/config.py`: config discovery, source normalization, and writing new sources back out.
 - `watch_smthn/m3u_parser.py`: M3U parsing, HLS playlist collapsing, and per-entry overrides.
 - `watch_smthn/models.py`: `Channel`, `Playlist`, `Player`, and `EntryMeta`.
-- `watch_smthn/players.py`: player discovery and launching.
-- `watch_smthn/streamers.py`: streamlink command construction.
+- `watch_smthn/players.py`: the built-in players, discovery, launching, and the streamlink command.
+- `watch_smthn/launchers.py`: platform-specific process spawning, executable discovery, the URL opener and editor.
+- `watch_smthn/updater.py`: the release check and `--update`.
+- `watch_smthn/doctor.py`: the `--doctor` report.
 - `watch_smthn/favorites.py`: favorites persistence.
-- `tests/regression.py`: the regression suite.
+- `tests/regression.py`, `tests/updater.py`, `tests/fixtures/`: the test suites and their offline playlists.
 
 ## License
 

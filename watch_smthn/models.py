@@ -1,10 +1,9 @@
-"""Data models for channels, players, and categories."""
+"""Data models for channels, playlists and players."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional
 
 
 class PlayerType(Enum):
@@ -42,17 +41,19 @@ class Player:
     player_type: PlayerType
     command: list[str] = field(default_factory=list)
     args: list[str] = field(default_factory=list)
-    url_template: Optional[str] = None
     is_default: bool = False
 
     def build_command(self, url: str) -> list[str]:
-        if self.player_type in (PlayerType.MPV, PlayerType.VLC, PlayerType.FFPLAY):
-            return [self.command[0], *self.args, url] if self.command else []
+        """The argv that plays url, or [] for the browser, which has none.
+
+        ``command`` is the executable plus any fixed leading arguments and
+        ``args`` go between it and the URL, for every type alike. An empty
+        ``command`` falls back to the type's own name as the executable.
+        """
         if self.player_type == PlayerType.WEB:
             return []
-        if self.player_type == PlayerType.CUSTOM and self.command:
-            return [*self.command, url]
-        return [self.player_type.value, url]
+        command = self.command or [self.player_type.value]
+        return [*command, *self.args, url]
 
 
 @dataclass(frozen=True)
@@ -86,15 +87,8 @@ class Channel:
     extra: dict = field(default_factory=dict)
 
     @property
-    def display_name(self) -> str:
-        return self.name
-
-    @property
-    def label(self) -> str:
-        parts = [self.name]
-        if self.group:
-            parts.append(f"[{self.group}]")
-        return " ".join(parts)
+    def is_streamlink(self) -> bool:
+        return bool(self.extra.get("streamlink"))
 
 
 @dataclass
@@ -102,4 +96,3 @@ class Playlist:
     name: str
     source: str  # file path or URL
     channels: list[Channel] = field(default_factory=list)
-    is_remote: bool = False

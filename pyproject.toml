@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "watch-smthn"
-version = "0.1.0"
+dynamic = ["version"]
 description = "A TUI for browsing and watching IPTV, streaming services, and more"
 authors = [{ name = "Ltrademark" }]
 requires-python = ">=3.10"
@@ -24,3 +24,6 @@ watch-smthn = "watch_smthn.__main__:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["watch_smthn"]
+
+[tool.hatch.version]
+path = "watch_smthn/__init__.py"

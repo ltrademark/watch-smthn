@@ -1,4 +1,4 @@
-"""Player launcher - opens content in external players as new instances."""
+"""Players: the built-in list, discovery on this machine, and launching."""
 
 from __future__ import annotations
 
@@ -84,3 +84,9 @@ def launch_player(player: Player, url: str,
             dbg(f"player log ignored, {player.name} has no --log-file")
     dbg(f"launch {player.name}: {cmd}")
     return spawn(cmd, stderr=sink, detach=detach)
+
+
+def build_streamlink_command(url: str, quality: str = "best",
+                             executable: str = "streamlink") -> list[str]:
+    """streamlink resolves the platform page itself and opens its own player."""
+    return [executable, url, quality]

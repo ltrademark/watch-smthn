@@ -1,0 +1,135 @@
+/* Main screen layout; the modal screens carry their own DEFAULT_CSS. */
+Screen {
+    layout: horizontal;
+    background: #000000;
+}
+#sidebar {
+    width: 25;
+    min-width: 18;
+    background: #000000;
+    border: none;
+    layout: vertical;
+}
+#sources-panel {
+    height: auto;
+    max-height: 45%;
+    margin: 0 1 0 1;
+}
+#categories-panel {
+    height: 1fr;
+    margin: 0 1 0 1;
+}
+.panel-edge {
+    width: 100%;
+    height: 1;
+    color: $primary;
+    background: #000000;
+}
+.panel-body {
+    border-left: round $primary;
+    border-right: round $primary;
+    background: #000000;
+    height: 1fr;
+}
+#sources-panel .panel-body {
+    height: auto;
+}
+.panel-row {
+    border-left: round $primary;
+    border-right: round $primary;
+    height: auto;
+    background: #000000;
+}
+#add-source-btn {
+    width: 100%;
+    height: auto;
+    min-height: 1;
+    background: #000000;
+    color: $text-muted;
+    text-style: italic;
+    border: none;
+    text-align: left;
+    content-align: left middle;
+    padding: 0 0;
+}
+#add-source-btn:focus {
+    background: #001d5e;
+    color: $primary;
+    text-style: italic;
+}
+.sidebar-list {
+    height: auto;
+    max-height: 100%;
+    background: #000000;
+}
+.sidebar-list:focus {
+    background: #000000;
+    background-tint: #000000 0%;
+}
+.sidebar-list ListItem {
+    padding: 0 1;
+    background: #000000;
+    color: $text-muted;
+    width: 100%;
+}
+.sidebar-list ListItem.-highlight {
+    color: $primary;
+    background: #001d5e;
+}
+.sidebar-list ListItem.-active {
+    color: white;
+    background: $primary;
+}
+.sidebar-list ListItem.-source-item {
+    text-style: italic;
+}
+#main {
+    width: 1fr;
+    background: #000000;
+    border: round $primary;
+}
+#search-bar {
+    dock: top;
+    height: 3;
+    padding: 0 1;
+    background: #000000;
+    border: round $primary;
+}
+#channel-table {
+    height: 1fr;
+    background: #000000;
+}
+#channel-table:focus {
+    background: #000000;
+    background-tint: #000000 0%;
+}
+#channel-table .datatable--cursor {
+    background-tint: #000000 0%;
+}
+#channel-table .datatable--fixed-cursor {
+    background-tint: #000000 0%;
+}
+#bottom-bar {
+    dock: bottom;
+    width: 100%;
+    height: 4;
+    layout: vertical;
+    overflow: hidden;
+    background: #0a0a0a;
+}
+#bottom-bar Footer {
+    dock: none;
+    width: 100%;
+    height: 1;
+}
+#status-bar {
+    width: 100%;
+    height: 3;
+    padding: 0 1;
+    background: #0a0a0a;
+    color: $text-muted;
+    border: round $primary;
+    content-align: left middle;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}

@@ -1,0 +1,17 @@
+#EXTM3U
+#EXTINF:-1 tvg-id="CNNInternational.us@SD" tvg-language="English" group-title="News",CNN International
+http://example.invalid/cnn/index.m3u8
+#EXTINF:-1 tvg-id="BBCWorld.uk" tvg-country="UK" tvg-language="English" group-title="News",BBC World News
+http://example.invalid/bbc/index.m3u8
+#EXTINF:-1 tvg-id="ComedyHub.us" tvg-language="English" group-title="Comedy",Comedy Hub
+http://example.invalid/comedy/index.m3u8
+#EXTINF:-1 tvg-id="Cartoonia.ph" tvg-language="Filipino" group-title="Kids;Animation",Cartoonia
+http://example.invalid/cartoonia/index.m3u8
+#EXTINF:-1 tvg-id="SportsOne.us" tvg-language="English" group-title="Sports",Sports One
+http://example.invalid/sports/index.m3u8
+#EXTINF:-1 tvg-id="Andes.pe" tvg-language="Spanish" group-title="Documentary",Andes Docs
+http://example.invalid/andes/index.m3u8
+#EXTINF:-1 tvg-id="MusicBox.de" tvg-language="German" group-title="Music",Music Box
+http://example.invalid/musicbox/index.m3u8
+#EXTINF:-1 tvg-id="Ungrouped.fr" tvg-language="French",Ungrouped Channel
+http://example.invalid/ungrouped/index.m3u8

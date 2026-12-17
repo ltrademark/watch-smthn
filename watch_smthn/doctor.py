@@ -11,30 +11,25 @@ from __future__ import annotations
 import os
 import shlex
 import sys
-from importlib import metadata
 from pathlib import Path
 
-from .config import (CONFIG_DIRS, _find_config, get_custom_players,
-                     get_editor, get_player_paths, load_config)
+from . import __version__
+from .config import (ConfigError, default_config_path, find_config,
+                     get_custom_players, get_editor, get_player_paths,
+                     load_config)
 from .favorites import FAVORITES_FILE
-from .launchers import (EDITOR_CANDIDATES, OPENERS, resolve_executable,
+from .launchers import (EDITOR_CANDIDATES, find_opener, resolve_executable,
                         resolve_tool)
 from .models import PlayerType
 from .players import DEFAULT_PLAYERS, find_available_players
-
-
-def _version() -> str:
-    try:
-        return metadata.version("watch-smthn")
-    except metadata.PackageNotFoundError:
-        return "unknown"
+from .updater import install_kind, install_root
 
 
 def _config_path() -> tuple[Path, bool]:
-    found = _find_config()
+    found = find_config()
     if found:
         return found, True
-    return CONFIG_DIRS[0] / "config.yaml", False
+    return default_config_path(), False
 
 
 def _describe_editor(config: dict) -> str:
@@ -68,13 +63,20 @@ def _launcher() -> tuple[Path, bool]:
 
 def run_doctor() -> int:
     """Print the report and return 0 when this install can actually run."""
-    config = load_config()
     lines = ["watch-smthn doctor",
-             f"version {_version()}",
+             f"version {__version__}",
              f"python {sys.version.split()[0]} ({sys.platform})"]
+    root = install_root()
+    lines.append(f"install {root} ({install_kind(root)})")
 
     cfg, present = _config_path()
-    lines.append(f"config {cfg} {'present' if present else 'missing'}")
+    try:
+        config = load_config()
+        state = "present" if present else "missing"
+    except ConfigError as exc:
+        config = {}
+        state = f"unreadable ({exc})"
+    lines.append(f"config {cfg} {state}")
     lines.append(f"favorites {FAVORITES_FILE} "
                  f"{'present' if FAVORITES_FILE.exists() else 'missing'}")
 
@@ -98,7 +100,7 @@ def run_doctor() -> int:
 
     lines.append(f"editor {_describe_editor(config)}")
 
-    opener = next((name for name in OPENERS if resolve_executable(name)), None)
+    opener = find_opener()
     lines.append(f"opener {resolve_executable(opener) if opener else 'missing'}")
     stream = resolve_tool("streamlink", get_player_paths(config))
     lines.append(f"streamlink {stream or 'missing'}")

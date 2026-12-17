@@ -47,9 +47,34 @@ jobs:
           code=$?
           set -e
           test "$code" -le 1
+          test -d "$RUNNER_TEMP/ws/.venv"
+          # Second run takes the refresh path and must keep the venv.
+          touch "$RUNNER_TEMP/ws/.venv/keep-me"
+          set +e
+          cat watch-smthn.sh | HOME="$RUNNER_TEMP/home" \
+            WATCH_SMTHN_HOME="$RUNNER_TEMP/ws" \
+            WATCH_SMTHN_ARCHIVE_URL="file://$RUNNER_TEMP/source.tar.gz" bash
+          code=$?
+          set -e
+          test "$code" -le 1
+          test -f "$RUNNER_TEMP/ws/.venv/keep-me"
+          test -f "$RUNNER_TEMP/ws/.watch-smthn-install"
+
+      - name: Release tag matches version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="$(python -c 'import watch_smthn; print(watch_smthn.__version__)')"
+          test "${GITHUB_REF_NAME#v}" = "$version" || {
+            echo "tag $GITHUB_REF_NAME does not match __version__ $version" >&2
+            exit 1
+          }
 
       - name: Compile
         run: python -m compileall -q watch_smthn tests
 
       - name: Regression suite
         run: python tests/regression.py
+
+      - name: Updater tests
+        run: python tests/updater.py

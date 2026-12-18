@@ -13,6 +13,14 @@ Set-Location -Path $PSScriptRoot
 function Say([string]$Message) {
     Write-Host $Message
 }
+# Step-by-step detail only with --verbose (or WATCH_SMTHN_VERBOSE=1, or
+# WATCH_SMTHN_DEBUG): by default you see one line, the setup wizard, then
+# anything that still needs doing.
+$verbose = [bool]($env:WATCH_SMTHN_VERBOSE -or $env:WATCH_SMTHN_DEBUG -or
+    ($args | Where-Object { $_ -in '--verbose', '-verbose', '-v', '--debug' }))
+function Detail([string]$Message) {
+    if ($verbose) { Write-Host $Message }
+}
 
 $python = $null
 $pythonArgs = @()
@@ -94,15 +102,15 @@ if ((Test-Path ".\.venv-win\Scripts\python.exe") -and (Test-Path ".\.venv-win\py
 }
 if ((Test-Path ".venv-win") -and -not $venvOk) {
     if (Test-Path ".\.venv-win\bin") {
-        Say "rebuilding .venv-win: built for WSL/Linux (its bin\ is present)"
+        Detail "rebuilding .venv-win: built for WSL/Linux (its bin\ is present)"
     } else {
-        Say "rebuilding .venv-win: it exists but cannot run on Windows"
+        Detail "rebuilding .venv-win: it exists but cannot run on Windows"
     }
     $cfg = ".\.venv-win\pyvenv.cfg"
     if (Test-Path $cfg) {
         $homeLine = Select-String -Path $cfg -Pattern '^\s*home\s*=' | Select-Object -First 1
         if ($homeLine) {
-            Say "  $($homeLine.Line.Trim())"
+            Detail "  $($homeLine.Line.Trim())"
         }
     }
     try {
@@ -113,14 +121,15 @@ if ((Test-Path ".venv-win") -and -not $venvOk) {
 }
 
 if (-not (Test-Path ".venv-win")) {
-    Say "creating .venv-win"
+    Detail "creating .venv-win"
     & $python @pythonArgs -m venv .venv-win
     if ($LASTEXITCODE -ne 0) {
         throw "could not create .venv-win"
     }
 }
 
-Say "installing watch-smthn and its dependencies"
+Say "Installing watch-smthn..."
+Detail "installing watch-smthn and its dependencies"
 & ".\.venv-win\Scripts\python.exe" -m pip install --quiet --disable-pip-version-check -e .
 if ($LASTEXITCODE -ne 0) {
     throw "pip install -e . failed"
@@ -134,9 +143,9 @@ if (($entries -join ';') -ne ($front -join ';')) {
     try {
         Set-UserPath $front
         if ($onPath) {
-            Say "moved $venvScripts to the front of your user PATH"
+            Detail "moved $venvScripts to the front of your user PATH"
         } else {
-            Say "added $venvScripts to your user PATH"
+            Detail "added $venvScripts to your user PATH"
         }
     } catch {
         Say "could not update your user PATH: $($_.Exception.Message)"
@@ -168,7 +177,7 @@ if (-not $env:WATCH_SMTHN_NO_SETUP -and -not $env:CI -and
 
 $report = (& ".\.venv-win\Scripts\python.exe" -m watch_smthn --doctor 2>&1 | Out-String)
 $doctorStatus = $LASTEXITCODE
-Write-Host $report
+if ($verbose) { Write-Host $report }
 
 if ($report -match "missing player") {
     Say ""

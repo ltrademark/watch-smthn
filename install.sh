@@ -12,6 +12,14 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here"
 
 say() { printf '%s\n' "$*"; }
+# Step-by-step detail only with --verbose (or WATCH_SMTHN_VERBOSE=1, or
+# --debug / WATCH_SMTHN_DEBUG): by default you see one line, the setup wizard,
+# then anything that still needs doing.
+verbose="${WATCH_SMTHN_VERBOSE:-${WATCH_SMTHN_DEBUG:-}}"
+for arg in "$@"; do
+    case "$arg" in --verbose|-v|--debug) verbose=1 ;; esac
+done
+detail() { if [ -n "$verbose" ]; then say "$*"; fi; }
 # Exit codes are part of the contract: 1 means the install ran and the report
 # still found no player, 2 means this script itself could not do its job.
 # CI allows 1 on a bare runner and fails on anything above it.
@@ -47,22 +55,23 @@ fi
 # rebuild it rather than fail later on a confusing missing-path error.
 if [ -d .venv ] && ! .venv/bin/python -c 'pass' >/dev/null 2>&1; then
     if [ -d .venv/Scripts ]; then
-        say 'rebuilding .venv: it was built for Windows, before Windows moved to .venv-win'
+        detail 'rebuilding .venv: it was built for Windows, before Windows moved to .venv-win'
     else
-        say "rebuilding .venv: it exists but cannot run on this platform"
+        detail "rebuilding .venv: it exists but cannot run on this platform"
     fi
-    if [ -f .venv/pyvenv.cfg ]; then
+    if [ -n "$verbose" ] && [ -f .venv/pyvenv.cfg ]; then
         grep -E '^[[:space:]]*home[[:space:]]*=' .venv/pyvenv.cfg | sed 's/^/  /' || true
     fi
     rm -rf .venv || die "could not remove .venv"
 fi
 
 if [ ! -d .venv ]; then
-    say "creating .venv"
+    detail "creating .venv"
     "$python" -m venv .venv || die "could not create .venv; on Debian or Ubuntu run: sudo apt install python3-venv"
 fi
 
-say "installing watch-smthn and its dependencies"
+say "Installing watch-smthn..."
+detail "installing watch-smthn and its dependencies"
 ./.venv/bin/python -m pip install --quiet -e . || die "pip install -e . failed"
 
 # Put the command where this shell and future ones can find it, unless it is
@@ -78,7 +87,7 @@ if [ "$(command -v watch-smthn || true)" != "$ours" ]; then
             rm -f "$link" || die "could not replace $link"
         fi
         ln -sfn "$ours" "$link" || die "could not link $link to $ours"
-        say "linked $link -> $ours"
+        detail "linked $link -> $ours"
     fi
 fi
 
@@ -95,7 +104,9 @@ set +e
 report="$(./.venv/bin/python -m watch_smthn --doctor 2>&1)"
 doctor_status=$?
 set -e
-printf '%s\n' "$report"
+if [ -n "$verbose" ]; then
+    printf '%s\n' "$report"
+fi
 
 installer="install"
 for pair in "apt-get:sudo apt install" "dnf:sudo dnf install" \

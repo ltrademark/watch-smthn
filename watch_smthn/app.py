@@ -37,11 +37,15 @@ from .players import (DEFAULT_PLAYERS, build_streamlink_command,
                       find_available_players, launch_player)
 from .screens import AddSourceScreen, PlayerSelectScreen
 from .theme import THEME_NAME, WATCH_SMTHN_THEME
-from .updater import check_for_update
-from .widgets import PlayableDataTable, edge_bottom, edge_divider, edge_top
+from .updater import UpdateInfo, check_for_update
+from .widgets import (PlayableDataTable, UpdateFlag, UpdateToast, edge_bottom,
+                      edge_divider, edge_top)
 
 SETTLE_SECONDS = 1.5
 REAP_SECONDS = 5.0
+# What run() returns when the user picked "Reload to apply update"; main()
+# then installs the release and starts the app again.
+EXIT_UPDATE = "update"
 # The picker's entry for "play this streamer row through streamlink".
 STREAMLINK_CHOICE = Player(name="streamlink", player_type=PlayerType.CUSTOM)
 
@@ -85,6 +89,7 @@ class WatchSmthnApp(App):
         # value belongs to a source the user already left and is dropped.
         self._load_generation = 0
         self._children: list[Any] = []
+        self.update_info: Optional[UpdateInfo] = None
 
     # -- layout -------------------------------------------------------------
 
@@ -113,7 +118,9 @@ class WatchSmthnApp(App):
             yield Footer()
             with Horizontal(id="status-row"):
                 yield Label(id="status-bar")
+                yield UpdateFlag("✓ Update available", id="update-flag")
                 yield Label(f"v{__version__}", id="version-badge")
+        yield UpdateToast(id="update-toast")
 
     def on_mount(self) -> None:
         self.register_theme(WATCH_SMTHN_THEME)
@@ -128,6 +135,7 @@ class WatchSmthnApp(App):
 
     def on_resize(self, event: Resize) -> None:
         self._update_sidebar_geometry()
+        self._place_update_toast()
 
     def _update_sidebar_geometry(self) -> None:
         """Redraw the hand-drawn panel borders to fit the sidebar's width."""
@@ -625,10 +633,48 @@ class WatchSmthnApp(App):
 
     @work(thread=True, exclusive=True, group="update-check")
     def _check_for_update(self) -> None:
-        """Say so once per launch when a newer release tag exists."""
+        """Look for a newer release tag once per launch, off the UI thread."""
         info = check_for_update()
         if info:
-            self.call_from_thread(
-                self.notify,
-                f"watch-smthn {info.latest} is out (you have v{info.current}): {info.hint}",
-                title="Update available", timeout=20)
+            self.call_from_thread(self._update_found, info)
+
+    def _update_found(self, info: UpdateInfo) -> None:
+        self.update_info = info
+        self.action_show_update()
+
+    def action_show_update(self) -> None:
+        info = self.update_info
+        if info is None:
+            return
+        can_apply = info.kind == "archive"
+        message = f"watch-smthn {info.latest} is out (you have v{info.current})."
+        if not can_apply:
+            message += f" To update, {info.hint}."
+        self.query_one("#update-flag").display = False
+        self.query_one("#update-toast", UpdateToast).show(message, can_apply)
+        self.call_after_refresh(self._place_update_toast)
+
+    def _place_update_toast(self) -> None:
+        """Pin the update notice to the bottom right, inside the channel table."""
+        try:
+            toast = self.query_one("#update-toast", UpdateToast)
+            bar = self.query_one("#bottom-bar")
+        except NoMatches:
+            return
+        if not toast.display:
+            return
+        size = self.screen.size
+        # Two columns and a row clear of the edges, so the table's border shows.
+        x = max(0, size.width - toast.outer_size.width - 2)
+        y = max(0, size.height - bar.outer_size.height - toast.outer_size.height - 1)
+        toast.styles.offset = (x, y)
+
+    def on_update_toast_dismissed(self, event: UpdateToast.Dismissed) -> None:
+        self.query_one("#update-flag").display = self.update_info is not None
+
+    def on_update_flag_pressed(self, event: UpdateFlag.Pressed) -> None:
+        self.action_show_update()
+
+    def on_update_toast_apply(self, event: UpdateToast.Apply) -> None:
+        dbg(f"update: reload requested for {getattr(self.update_info, 'latest', None)}")
+        self.exit(EXIT_UPDATE)

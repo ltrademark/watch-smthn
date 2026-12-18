@@ -1,6 +1,7 @@
 /* Main screen layout; the modal screens carry their own DEFAULT_CSS. */
 Screen {
     layout: horizontal;
+    layers: default overlay;
     background: #000000;
 }
 #sidebar {
@@ -141,4 +142,45 @@ Screen {
     height: 1;
     margin-left: 2;
     color: $text-muted;
+}
+
+#update-flag {
+    display: none;
+    width: auto;
+    height: 1;
+    margin-left: 2;
+    color: $success;
+}
+#update-flag:hover {
+    text-style: underline;
+}
+#update-toast {
+    display: none;
+    position: absolute;
+    layer: overlay;
+    width: 46;
+    height: auto;
+    padding: 0 1;
+    border: round $success;
+    background: #0a0a0a;
+}
+#update-toast-title-row {
+    height: 1;
+}
+#update-toast-title {
+    width: 1fr;
+    color: $success;
+    text-style: bold;
+}
+#update-toast-close {
+    width: 3;
+    min-width: 3;
+}
+#update-toast-message {
+    width: 100%;
+    color: $text;
+    margin: 1 0;
+}
+#update-toast-apply {
+    width: 100%;
 }

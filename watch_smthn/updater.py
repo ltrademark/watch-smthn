@@ -169,7 +169,18 @@ def _update_env(root: Path, tag: str, windows: bool) -> dict[str, str]:
     return env
 
 
-def run_update(out: Callable[..., None] = print, *, execvpe=None, popen=None) -> int:
+def _relaunch_argv() -> list[str]:
+    """How to start this same app again, with the flags it was started with."""
+    return [sys.executable, "-m", "watch_smthn", *sys.argv[1:]]
+
+
+def run_update(out: Callable[..., None] = print, *, execvpe=None, popen=None,
+               relaunch: bool = False) -> int:
+    """Install the newest release over this one.
+
+    With relaunch, the app starts again once the install succeeds: that is
+    the "Reload to apply update" button, as opposed to ``--update``.
+    """
     root = install_root()
     kind = install_kind(root)
 
@@ -204,19 +215,34 @@ def run_update(out: Callable[..., None] = print, *, execvpe=None, popen=None) ->
     if not windows:
         sys.stdout.flush()
         sys.stderr.flush()
-        (execvpe or os.execvpe)("bash", ["bash", str(root / "watch-smthn.sh")], env)
+        argv = ["bash", str(root / "watch-smthn.sh")]
+        if relaunch:
+            # bash runs the installer, then replaces itself with the new app,
+            # so the terminal goes straight back into watch-smthn.
+            argv = ["bash", "-c", 'bash "$0" && exec "$@"', argv[1], *_relaunch_argv()]
+        (execvpe or os.execvpe)("bash", argv, env)
         return 0  # only reached when a patched exec returns
 
     # The running watch-smthn.exe shim and the venv's python.exe are locked
     # until this process exits, so the installer runs in a new console after.
-    quoted = str(root / "watch-smthn.ps1").replace("'", "''")
+    def ps_quote(text: str) -> str:
+        return "'" + text.replace("'", "''") + "'"
+
+    if relaunch:
+        # Start the new version in that window once the install worked; a
+        # failed one keeps the window open on its error instead.
+        app = " ".join(ps_quote(a) for a in _relaunch_argv())
+        after = (f"if ($ok) {{ & {app} }} "
+                 "else { Read-Host 'Update failed, press Enter to close' }")
+    else:
+        after = "Read-Host 'Update finished, press Enter to close'"
     script = (
         f"Wait-Process -Id {os.getpid()} -ErrorAction SilentlyContinue; "
         "Start-Sleep -Seconds 2; "
-        # finally keeps the window open on a failed install, so its error
-        # can still be read before the window goes away.
-        f"try {{ & '{quoted}' }} "
-        "finally { Read-Host 'Update finished, press Enter to close' }"
+        "$ok = $false; "
+        f"try {{ & {ps_quote(str(root / 'watch-smthn.ps1'))}; $ok = ($LASTEXITCODE -eq 0) }} "
+        "catch { Write-Host $_ -ForegroundColor Red }; "
+        + after
     )
     shell = "pwsh" if shutil.which("pwsh") else "powershell"
     (popen or subprocess.Popen)(
@@ -224,5 +250,8 @@ def run_update(out: Callable[..., None] = print, *, execvpe=None, popen=None) ->
         env=env,
         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10),
     )
-    out("The update continues in a new window; this one can be closed.")
+    if relaunch:
+        out("The update continues in a new window, and watch-smthn opens there when it's done.")
+    else:
+        out("The update continues in a new window; this one can be closed.")
     return 0

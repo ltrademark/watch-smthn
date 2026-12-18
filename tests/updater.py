@@ -251,6 +251,17 @@ with tempfile.TemporaryDirectory() as td:
         else:
             check("posix exec called once", False, str(execs))
 
+        # Reload from the app: install, then exec the same app again
+        execs.clear()
+        with patched(updater, "install_root", lambda: arch_dir), patched(updater, "fetch_latest_tag", lambda: NEWER), patched(
+            sys, "platform", "linux"
+        ), patched(sys, "argv", ["watch-smthn", "--debug"]):
+            updater.run_update(out, execvpe=lambda *a: execs.append(a), relaunch=True)
+        argv = execs[0][1] if execs else []
+        check("posix relaunch installs then execs the app",
+              argv == ["bash", "-c", 'bash "$0" && exec "$@"', str(arch_dir / "watch-smthn.sh"),
+                       sys.executable, "-m", "watch_smthn", "--debug"], str(argv))
+
         # Windows Popen
         spawns = []
 
@@ -280,11 +291,41 @@ with tempfile.TemporaryDirectory() as td:
             check("windows waits for pid", f"Wait-Process -Id {os.getpid()} -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2" in script, script)
             check("windows quotes path", "& '" + str(quirky / "watch-smthn.ps1").replace("'", "''") + "'" in script, script)
             check("windows read-host survives a failed install",
-                  script.endswith("finally { Read-Host 'Update finished, press Enter to close' }"), script)
+                  "catch {" in script and script.endswith("Read-Host 'Update finished, press Enter to close'"), script)
             check("windows new console", kw["creationflags"] == getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10), str(kw))
             check("windows env", kw["env"]["WATCH_SMTHN_HOME"] == str(quirky)
                   and kw["env"]["WATCH_SMTHN_ARCHIVE_URL"].endswith(f"/{NEWER}.zip"))
             check("windows exit 0 + message", code == 0 and "new window" in "\n".join(lines))
+
+        spawns.clear()
+        with patched(updater, "install_root", lambda: quirky), patched(updater, "fetch_latest_tag", lambda: NEWER), patched(
+            sys, "platform", "win32"
+        ), patched(updater.shutil, "which", lambda n: None), patched(sys, "argv", ["watch-smthn"]):
+            updater.run_update(out, popen=FakePopen, relaunch=True)
+        script = spawns[0][0][5] if spawns else ""
+        app = "'" + sys.executable.replace("'", "''") + "' '-m' 'watch_smthn'"
+        check("windows relaunch starts the app only after a good install",
+              f"if ($ok) {{ & {app} }} else {{ Read-Host 'Update failed, press Enter to close' }}" in script, script)
+
+# The app's "Reload to apply update" button: main() installs and relaunches
+import watch_smthn.__main__ as entry  # noqa: E402
+import watch_smthn.app as appmod  # noqa: E402
+
+for result, expect in ((appmod.EXIT_UPDATE, [{"relaunch": True}]), (None, [])):
+    updates = []
+
+    class FakeApp:
+        def run(self):
+            return result
+
+    with patched(appmod, "WatchSmthnApp", FakeApp), patched(
+        updater, "run_update", lambda **kw: updates.append(kw) or 0
+    ):
+        try:
+            entry.main([])
+        except SystemExit:
+            pass
+    check(f"main() after the app returns {result!r}", updates == expect, str(updates))
 
 if FAILURES:
     print(f"\n{len(FAILURES)} failed: {', '.join(FAILURES)}")

@@ -1557,6 +1557,45 @@ async def session_main():
               opened == [("Open in browser", twitch_row.url)] and not launched,
               f"opened={opened} launched={launched}")
 
+        print("\n[Z] update notice with a reload button")
+        from watch_smthn.updater import UpdateInfo
+        toast, flag = app.query_one("#update-toast"), app.query_one("#update-flag")
+        check("Z no notice or flag before an update is found",
+              not toast.display and not flag.display)
+        app._update_found(UpdateInfo(current="0.2.2", latest="v9.9.9", kind="archive"))
+        await pilot.pause(0.2)
+        apply_btn = app.query_one("#update-toast-apply")
+        screen_size = app.screen.size
+        check("Z an update opens the notice with the reload button, bottom right",
+              toast.display and apply_btn.display and not flag.display
+              and toast.region.right < screen_size.width
+              and toast.region.x > screen_size.width // 2
+              and toast.region.bottom < app.query_one("#bottom-bar").region.y,
+              f"toast={toast.region} screen={screen_size}")
+        await pilot.click("#update-toast-close")
+        await pilot.pause(0.2)
+        check("Z closing the notice leaves the green flag by the version",
+              not toast.display and flag.display
+              and flag.region.right <= app.query_one("#version-badge").region.x,
+              f"toast={toast.display} flag={flag.display} {flag.region}")
+        await pilot.click("#update-flag")
+        await pilot.pause(0.2)
+        check("Z clicking the flag brings the notice back",
+              toast.display and not flag.display)
+        exits = []
+        with patched(app, "exit", lambda *a, **k: exits.append(a)):
+            await pilot.click("#update-toast-apply")
+            await pilot.pause(0.2)
+        check("Z the reload button exits so main() can install and relaunch",
+              exits == [(appmod.EXIT_UPDATE,)], str(exits))
+        app._update_found(UpdateInfo(current="0.2.2", latest="v9.9.9", kind="git"))
+        await pilot.pause(0.2)
+        message = str(app.query_one("#update-toast-message").render())
+        check("Z a git checkout gets the git pull hint and no reload button",
+              toast.display and not apply_btn.display and "git -C" in message, message)
+        await pilot.click("#update-toast-close")
+        await pilot.pause(0.2)
+
         search = app.query_one("#search-bar")
         search.focus()
         search.value = "abc"

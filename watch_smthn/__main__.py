@@ -53,8 +53,10 @@ def main(argv: list[str] | None = None) -> None:
     if args.update:
         from .updater import run_update
         sys.exit(run_update())
-    from .app import WatchSmthnApp
-    WatchSmthnApp().run()
+    from .app import EXIT_UPDATE, WatchSmthnApp
+    if WatchSmthnApp().run() == EXIT_UPDATE:
+        from .updater import run_update
+        sys.exit(run_update(relaunch=True))
 
 
 if __name__ == "__main__":

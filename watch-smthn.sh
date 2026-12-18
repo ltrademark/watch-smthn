@@ -22,6 +22,13 @@ target="${target%/}"
 archive="${WATCH_SMTHN_ARCHIVE_URL:-}"
 
 say() { printf '%s\n' "$*"; }
+# --verbose (bash -s -- --verbose) or WATCH_SMTHN_VERBOSE=1 shows each step;
+# exported so install.sh, which this runs, shows its detail too.
+for arg in "$@"; do
+    case "$arg" in --verbose|-v|--debug) export WATCH_SMTHN_VERBOSE=1 ;; esac
+done
+verbose="${WATCH_SMTHN_VERBOSE:-${WATCH_SMTHN_DEBUG:-}}"
+detail() { if [ -n "$verbose" ]; then say "$*"; fi; }
 die() { printf 'watch-smthn.sh: %s\n' "$*" >&2; exit 2; }
 
 # Prints the newest vX.Y.Z tag, or nothing when the API cannot be used.
@@ -47,10 +54,10 @@ command -v tar >/dev/null 2>&1 || die "tar not found; install it first"
 if [ -z "$archive" ]; then
     tag="$(latest_tag || true)"
     if [ -n "$tag" ]; then
-        say "installing release $tag"
+        detail "installing release $tag"
         archive="https://github.com/$repo/archive/refs/tags/$tag.tar.gz"
     else
-        say "could not find a release tag; falling back to master"
+        detail "could not find a release tag; falling back to master"
         archive="https://github.com/$repo/archive/refs/heads/master.tar.gz"
     fi
 fi
@@ -80,7 +87,7 @@ if [ -e "$target/.git" ]; then
     say "found a git checkout at $target; leaving its source alone"
     say "  refresh it with: git -C \"$target\" pull"
 elif [ -e "$target" ]; then
-    say "refreshing $target"
+    detail "refreshing $target"
     # Keep the environments so an update does not rebuild them.
     for venv in .venv .venv-win; do
         if [ -d "$target/$venv" ]; then
@@ -94,7 +101,7 @@ elif [ -e "$target" ]; then
 else
     mkdir -p "$(dirname "$target")"
     mv "$src" "$target"
-    say "downloaded to $target"
+    detail "downloaded to $target"
 fi
 
 # Marks the directory as one this script manages; `watch-smthn --update`
@@ -104,6 +111,6 @@ if [ ! -e "$target/.git" ]; then
 fi
 
 # The outer bash may still be reading this script from the pipe, so the
-# installer gets /dev/null for stdin instead of stealing the rest of it.
-# install.sh never prompts anyway.
+# installer gets /dev/null for stdin instead of stealing the rest of it. Its
+# setup wizard reads the keyboard from /dev/tty instead.
 bash "$target/install.sh" </dev/null

@@ -27,13 +27,24 @@ def _is_windows() -> bool:
 
 
 _KNOWN_INSTALL_PATHS: dict[str, tuple[str, ...]] = {
-    "vlc": ("VideoLAN/VLC/vlc.exe", "Programs/VideoLAN/VLC/vlc.exe"),
-    "mpv": ("mpv/mpv.exe", "Programs/mpv/mpv.exe"),
+    "vlc": ("VideoLAN/VLC/vlc.exe", "Programs/VideoLAN/VLC/vlc.exe",
+            "Microsoft/WinGet/Links/vlc.exe"),
+    # "MPV Player" is where winget's mpv (shinchiro.mpv) installs.
+    "mpv": ("mpv/mpv.exe", "Programs/mpv/mpv.exe", "MPV Player/mpv.exe"),
     "streamlink": ("Streamlink/bin/streamlink.exe",),
+    # winget's portable packages (Gyan.FFmpeg) link their tools here.
+    "ffplay": ("Microsoft/WinGet/Links/ffplay.exe",),
     "code": ("Microsoft VS Code/Code.exe",
              "Programs/Microsoft VS Code/Code.exe"),
     "notepad++": ("Notepad++/notepad++.exe",),
     "notepad": ("System32/notepad.exe",),
+}
+
+# Where winget unpacks a portable zip: under LOCALAPPDATA, in a folder named
+# after the package id, then the zip's own versioned top folder.
+_WINGET_PACKAGE_GLOBS: dict[str, str] = {
+    "vlc": "Microsoft/WinGet/Packages/VideoLAN.VLC_*/vlc-*/vlc.exe",
+    "ffplay": "Microsoft/WinGet/Packages/Gyan.FFmpeg_*/ffmpeg-*/bin/ffplay.exe",
 }
 
 # Tried in order on Windows once the file association is not usable.  code
@@ -76,12 +87,34 @@ def resolve_executable(name: str) -> Optional[str]:
             candidate = root / relative
             if candidate.is_file():
                 return str(candidate)
+    # winget's per-user portable installs unpack into a versioned folder.
+    pattern = _WINGET_PACKAGE_GLOBS.get(name)
+    if pattern:
+        for root in _known_install_roots():
+            for candidate in sorted(root.glob(pattern), reverse=True):
+                if candidate.is_file():
+                    return str(candidate)
+    return None
+
+
+def venv_tool(name: str) -> Optional[str]:
+    """A tool installed into watch-smthn's own venv, next to its python.
+
+    The setup wizard puts streamlink there; on Linux that folder is usually
+    not on PATH, since only the watch-smthn command itself is linked.
+    """
+    folder = Path(sys.executable).parent
+    for candidate in (f"{name}.exe", name) if _is_windows() else (name,):
+        path = folder / candidate
+        if path.is_file():
+            return str(path)
     return None
 
 
 def resolve_tool(name: str,
                  overrides: Optional[dict[str, str]] = None) -> Optional[str]:
-    """Where to run a helper tool: a configured path first, then discovery.
+    """Where to run a helper tool: a configured path, then watch-smthn's own
+    venv, then discovery.
 
     The same rule find_available_players applies to players: an override is
     used as written apart from the WSL rewrite, and without an existence
@@ -91,7 +124,7 @@ def resolve_tool(name: str,
     if override:
         dbg(f"{name}: using configured path {override!r}")
         return normalize_path(override)
-    return resolve_executable(name)
+    return venv_tool(name) or resolve_executable(name)
 
 
 def normalize_path(value: str) -> str:

@@ -19,6 +19,13 @@ $target = if ($env:WATCH_SMTHN_HOME) { $env:WATCH_SMTHN_HOME } else { Join-Path 
 $target = $target.TrimEnd('\', '/')
 $archive = $env:WATCH_SMTHN_ARCHIVE_URL
 
+# Set $env:WATCH_SMTHN_VERBOSE = 1 first to see each step; install.ps1, run
+# below, inherits it. An `irm | iex` run can't take flags, hence the variable.
+$verbose = [bool]($env:WATCH_SMTHN_VERBOSE -or $env:WATCH_SMTHN_DEBUG)
+function Detail([string]$Message) {
+    if ($verbose) { Write-Host $Message }
+}
+
 # Saved and restored so an iex run leaves the caller's preference untouched.
 $previousPreference = $ErrorActionPreference
 $ErrorActionPreference = 'Stop'
@@ -36,10 +43,10 @@ try {
             $tag = $null
         }
         if ($tag) {
-            Write-Host "installing release $tag"
+            Detail "installing release $tag"
             $archive = "https://github.com/$repo/archive/refs/tags/$tag.zip"
         } else {
-            Write-Host 'could not find a release tag; falling back to master'
+            Detail 'could not find a release tag; falling back to master'
             $archive = "https://github.com/$repo/archive/refs/heads/master.zip"
         }
     }
@@ -63,7 +70,7 @@ try {
         Write-Host "  refresh it with: git -C `"$target`" pull"
     } else {
         if (Test-Path $target) {
-            Write-Host "refreshing $target"
+            Detail "refreshing $target"
             # Keep the environments so an update does not rebuild them.
             foreach ($venv in '.venv', '.venv-win') {
                 $old = Join-Path $target $venv
@@ -80,7 +87,7 @@ try {
             New-Item -ItemType Directory -Force -Path $parent | Out-Null
         }
         Move-Item -Path $src.FullName -Destination $target
-        Write-Host "downloaded to $target"
+        Detail "downloaded to $target"
         # Marks the directory as one this script manages; `watch-smthn --update`
         # refuses to replace a directory without it.
         Set-Content -Path (Join-Path $target '.watch-smthn-install') -Value "installed by watch-smthn.ps1 from $archive"
@@ -96,12 +103,14 @@ try {
     $ErrorActionPreference = $previousPreference
 }
 
-# install.ps1 ran in a child process, so its PATH change never reached this
-# window. Put the install first here too, so watch-smthn works right away
-# instead of finding nothing, or an older copy.
+# install.ps1 ran in a child process, so its PATH changes never reached this
+# window. Reload PATH here with the install first, so watch-smthn and any
+# player the setup wizard just installed work right away, instead of finding
+# nothing, or an older copy.
 $scripts = Join-Path $target '.venv-win\Scripts'
 if (Test-Path (Join-Path $scripts 'watch-smthn.exe')) {
-    $env:Path = (@($scripts) + @($env:Path -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $scripts })) -join ';'
+    $fresh = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    $env:Path = (@($scripts) + @(($fresh + ';' + $env:Path) -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $scripts } | Select-Object -Unique)) -join ';'
 }
 
 # exit would close a shell that piped this script in, so only a real -File run

@@ -28,6 +28,8 @@ Windows, from PowerShell, one line (no git needed):
 irm https://raw.githubusercontent.com/ltrademark/watch-smthn/master/watch-smthn.ps1 | iex
 ```
 
+Both print one line, open the [setup wizard](#installing-players), then say what's left to do. To see every step and the full dependency report, add `--verbose` (`curl ... | bash -s -- --verbose`, or `.\install.ps1 --verbose`), or set `WATCH_SMTHN_VERBOSE=1` first (`$env:WATCH_SMTHN_VERBOSE = 1` in PowerShell, since `irm | iex` can't take flags). `WATCH_SMTHN_DEBUG` does the same.
+
 Each one-liner downloads the source archive from GitHub into `~/.local/share/watch-smthn` (Windows: `%LOCALAPPDATA%\watch-smthn`) and runs the same installer a checkout gives you, so both routes end in the same place; the tree is identical, only its root differs, which is how the by-hand paths below work with the location swapped. It installs the newest release (a `vX.Y.Z` tag), or `master` while the repository has no release yet. Re-running it refreshes the source and keeps the existing venv, so it doubles as an update; see [Updating](#updating) for the shorter way. It executes code from this repository without asking; download the script and read it first if you would rather not pipe it.
 
 With git, which is what you want if you plan to contribute:
@@ -51,6 +53,29 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 Each script creates its own venv (`.venv` for Linux and WSL, `.venv-win` for Windows), installs the two Python dependencies (`textual` and `pyyaml`, pulled in automatically from `pyproject.toml`), puts `watch-smthn` on `PATH`, and then prints a dependency report so a missing tool shows up here instead of as a silent failure later. Both are idempotent: running one again on a working install changes nothing, and neither touches your config. A script exits 1 when the report still finds no player and 2 when the script itself could not run, which is what CI keys off.
 
 On Linux and WSL the command is linked into `~/.local/bin`; on Windows `.venv-win\Scripts` goes first on your user `PATH`, and on the `PATH` of the window you installed from, so it works right away. If the report still says it is not on `PATH`, add the line it prints to your shell profile and open a new terminal. If another `watch-smthn` (an older clone, say) comes first on `PATH`, the report and the installer name it, since typing `watch-smthn` would start that copy instead.
+
+### Installing players
+
+Run in a terminal, both installers open a short setup wizard after installing watch-smthn: tick what you want and it installs it, then the report shows where everything ended up.
+
+- **mpv**, **VLC** and **ffplay** (part of ffmpeg) come from your package manager: apt, dnf, pacman or zypper on Linux and WSL (`sudo` asks for your password), winget on Windows, or Chocolatey when you pick it. On Windows, VLC and ffplay install just for you with winget, while mpv's only Windows build installs for everyone, so it asks for admin rights; so does everything through Chocolatey. The wizard marks those.
+- **streamlink**, for Twitch and YouTube rows, goes into watch-smthn's own venv with pip, so it needs no `sudo` and stays current.
+- **wslu**, on WSL only, lets `Open in browser` reach your Windows browser.
+
+Each option says what it is, grouped under **Video players** and **Other tools**. Anything already installed is listed as found and left alone. Run the wizard again any time with `watch-smthn --setup`. It is skipped in CI, during `--update`, and when `WATCH_SMTHN_NO_SETUP=1` is set. Everything it installs is written to `~/.config/watch-smthn/installed.json`, which is how uninstalling knows what is safe to remove.
+
+### Uninstalling
+
+```bash
+watch-smthn --uninstall
+```
+
+watch-smthn itself always goes: the app, its venv and Python packages (streamlink included, if the wizard put it there), and the `watch-smthn` command (`~/.local/bin` link, or the `PATH` entry on Windows). A git clone keeps its source; only its venv goes. Then pick what else to remove, check the list of exactly what that means, and confirm:
+
+- **Settings & data**: your config (and its `.bak`), favorites and logs. Other files you keep in that folder stay.
+- **Video players** and **Other tools**: one row for each one the setup wizard installed, from its record. A player you installed yourself never shows up here.
+
+**Everything below** ticks them all. On Windows the app can't delete itself while it runs, so the last step finishes in a new PowerShell window.
 
 **One clone, both tabs.** Because the two platforms keep separate venvs, an Ubuntu tab and a PowerShell tab of the same clone in one Windows Terminal window can both run `watch-smthn` without touching each other: each installer only ever manages its own directory. If the clone was installed before that split, run each script once to migrate. `.\install.ps1` moves your `PATH` entry from `.venv\Scripts` to `.venv-win\Scripts` and says so, while `./install.sh` reclaims `.venv` when it finds a Windows build in it and says so too.
 
@@ -295,6 +320,7 @@ Adding a source from the app rewrites the config file in its own format (YAML or
 ```bash
 .venv/bin/python tests/regression.py
 .venv/bin/python tests/updater.py
+.venv/bin/python tests/manage.py
 ```
 
 Each suite is a single script, using `asyncio` and Textual's own headless `run_test`, so no test framework needs installing. They print a pass count and exit nonzero on any failure. Both are hermetic: the regression suite points the home directory at a temporary sandbox and loads the playlists in `tests/fixtures`, so it never reads or writes your real config or favorites and never touches the network.
@@ -312,8 +338,9 @@ Each suite is a single script, using `asyncio` and Textual's own headless `run_t
 - `watch_smthn/launchers.py`: platform-specific process spawning, executable discovery, the URL opener and editor.
 - `watch_smthn/updater.py`: the release check and `--update`.
 - `watch_smthn/doctor.py`: the `--doctor` report.
+- `watch_smthn/deps.py`, `manage.py`, `wizard.py`: what `--setup` can install and how, running setup and uninstall, and their two wizards.
 - `watch_smthn/favorites.py`: favorites persistence.
-- `tests/regression.py`, `tests/updater.py`, `tests/fixtures/`: the test suites and their offline playlists.
+- `tests/regression.py`, `tests/updater.py`, `tests/manage.py`, `tests/fixtures/`: the test suites and their offline playlists.
 
 ## License
 

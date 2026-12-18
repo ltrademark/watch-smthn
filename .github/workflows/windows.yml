@@ -78,3 +78,6 @@ jobs:
 
       - name: Updater tests
         run: python tests/updater.py
+
+      - name: Setup and uninstall tests
+        run: python tests/manage.py

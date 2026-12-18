@@ -31,6 +31,7 @@ DATA_FILE_NAMES = ("favorites.json", "debug.log", "update-check.json")
 def run_command(argv: list[str]) -> int:
     """Run in the foreground, sharing this terminal, and return the exit code."""
     dbg(f"run: {argv}")
+    sys.stdout.flush()  # our own lines first, then the command's
     try:
         return subprocess.run(argv).returncode
     except OSError as exc:
@@ -173,7 +174,7 @@ def app_note() -> Optional[str]:
     if kind == "archive":
         return f"the app in {tilde(root)} and its command"
     if kind == "git":
-        return "its venv and the watch-smthn command (your clone stays)"
+        return "venv and command (your clone stays)"
     return None
 
 
@@ -198,14 +199,14 @@ def describe(choice) -> list[str]:
             lines.append("settings: none saved yet")
     if choice.app:
         if kind == "archive":
-            lines.append(f"{tilde(root)} (the app, its Python packages and venv)")
+            lines.append(f"the app, its Python packages and venv: {tilde(root)}")
         else:
-            lines.append(f"{tilde(_venv_dir(root))} (the venv; your clone stays)")
+            lines.append(f"the venv (your clone stays): {tilde(_venv_dir(root))}")
         link = _command_link()
         if link:
-            lines.append(f"{tilde(link)} (the watch-smthn command)")
+            lines.append(f"the watch-smthn command: {tilde(link)}")
         if deps.is_windows():
-            lines.append(f"{tilde(_venv_dir(root) / 'Scripts')} from your user PATH")
+            lines.append(f"its entry in your user PATH: {tilde(_venv_dir(root) / 'Scripts')}")
     return lines
 
 
@@ -235,16 +236,18 @@ def _remove_settings(keep_manifest: bool, out: Out) -> None:
     for path in settings_files():
         try:
             path.unlink()
-            out(f"removed {path}")
+            out(f"removed {tilde(path)}")
         except OSError as exc:
-            out(f"could not remove {path}: {exc}")
+            out(f"could not remove {tilde(path)}: {exc}")
     if not keep_manifest:
         deps.MANIFEST_FILE.unlink(missing_ok=True)
     for folder in CONFIG_DIRS:
         try:
             folder.rmdir()  # only when nothing else is left in it
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError:
+            out(f"kept {tilde(folder)}, since it holds other files")
 
 
 def _windows_removal_script(target: Path, scripts: Path) -> str:
@@ -254,10 +257,18 @@ def _windows_removal_script(target: Path, scripts: Path) -> str:
         f"Wait-Process -Id {os.getpid()} -ErrorAction SilentlyContinue; "
         "Start-Sleep -Seconds 2; "
         f"$scripts = {q(scripts)}; "
-        "$p = [Environment]::GetEnvironmentVariable('Path', 'User'); "
-        "if ($p) { $keep = @($p -split ';' | Where-Object { $_ -and $_.TrimEnd('\\') -ne $scripts }); "
-        "$joined = $keep -join ';'; if (-not $keep) { $joined = $null }; "
-        "[Environment]::SetEnvironmentVariable('Path', $joined, 'User') }; "
+        # Raw from the registry and back, so %VAR% entries and the value's
+        # type survive; [Environment] would save them expanded, as plain text.
+        "$key = Get-Item -Path 'HKCU:\\Environment'; "
+        "$p = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); "
+        "$all = @($p -split ';'); "
+        "$keep = @($all | Where-Object { -not ($_ -and [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\\') -eq $scripts.TrimEnd('\\')) }); "
+        "if ($p -and $keep.Count -ne $all.Count) { "
+        "$value = $keep -join ';'; "
+        "if ($value) { New-ItemProperty -Path 'HKCU:\\Environment' -Name 'Path' -Value $value -PropertyType ExpandString -Force | Out-Null } "
+        "else { Remove-ItemProperty -Path 'HKCU:\\Environment' -Name 'Path' }; "
+        "[Environment]::SetEnvironmentVariable('WATCH_SMTHN_PATH_CHANGED', '1', 'User'); "
+        "[Environment]::SetEnvironmentVariable('WATCH_SMTHN_PATH_CHANGED', $null, 'User') }; "
         f"Remove-Item -LiteralPath {q(target)} -Recurse -Force -ErrorAction Continue; "
         f"if (Test-Path -LiteralPath {q(target)}) {{ Write-Host 'Some files could not be removed:' {q(target)} }} "
         "else { Write-Host 'watch-smthn has been removed.' }; "
@@ -283,11 +294,12 @@ def _remove_app(out: Out, popen=None) -> None:
         return
     if link:
         link.unlink(missing_ok=True)
-        out(f"removed {link}")
+        out(f"removed {tilde(link)}")
     shutil.rmtree(target, ignore_errors=True)
-    out(f"removed {target}" if not target.exists() else f"could not fully remove {target}")
+    out(f"removed {tilde(target)}" if not target.exists() else f"could not fully remove {tilde(target)}")
     if kind == "git":
-        out(f"your clone at {root} is still there; delete it yourself if you're done with it")
+        out(f"your clone at {tilde(root)} is still there; delete it yourself if you're done with it")
+    out("\nwatch-smthn has been removed.")
 
 
 def run_uninstall(out: Out = print, runner: Runner = run_command, app_factory=None,
@@ -298,7 +310,7 @@ def run_uninstall(out: Out = print, runner: Runner = run_command, app_factory=No
     if app_factory is None:
         from .wizard import UninstallApp
         app_factory = UninstallApp
-    settings_note = f"config, favorites and logs in {tilde(CONFIG_DIRS[0])}"
+    settings_note = f"config, favorites, logs in {tilde(CONFIG_DIRS[0])}"
     choice = app_factory(app_note(), settings_note, deps.load_manifest(), describe).run()
     if not choice:
         out("Nothing removed.")

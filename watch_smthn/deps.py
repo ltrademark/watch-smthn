@@ -27,6 +27,11 @@ MANIFEST_FILE = CONFIG_DIR / "installed.json"
 PIP = "pip"
 LINUX_MANAGERS = ("apt", "dnf", "pacman", "zypper")
 WINDOWS_MANAGERS = ("winget", "choco")
+# winget packages that offer a per-user install, so no admin prompt. mpv's
+# only Windows build installs machine-wide, so it always asks for admin.
+WINGET_USER_SCOPE = {"VideoLAN.VLC"}
+WINGET_NEEDS_ADMIN = {"shinchiro.mpv"}
+
 # The command each manager is found by, where it differs from its name.
 MANAGER_COMMANDS = {"apt": "apt-get"}
 MANAGER_NAMES = {"apt": "apt", "dnf": "dnf", "pacman": "pacman", "zypper": "zypper",
@@ -110,6 +115,15 @@ def _sudo() -> list[str]:
     return ["sudo"] if shutil.which("sudo") else []
 
 
+def needs_admin(dep: Dep, manager: Optional[str]) -> bool:
+    """Whether installing dep with manager brings up a Windows admin prompt."""
+    if not manager or dep.pip or is_admin():
+        return False
+    if manager == "choco":
+        return True
+    return manager == "winget" and dep.package_for("winget") in WINGET_NEEDS_ADMIN
+
+
 def is_admin() -> bool:
     if not is_windows():
         return False
@@ -154,8 +168,10 @@ def install_commands(manager: str, packages: list[str]) -> list[list[str]]:
     if manager == "zypper":
         return [[*sudo, "zypper", "--non-interactive", "install", *packages]]
     if manager == "winget":
-        return [["winget", "install", "--id", p, "-e", "--accept-source-agreements",
-                 "--accept-package-agreements", "--disable-interactivity"]
+        return [["winget", "install", "--id", p, "-e",
+                 *(["--scope", "user"] if p in WINGET_USER_SCOPE else []),
+                 "--accept-source-agreements", "--accept-package-agreements",
+                 "--disable-interactivity"]
                 for p in packages]
     if manager == "choco":
         return [_elevated(["choco", "install", *packages, "-y"])]

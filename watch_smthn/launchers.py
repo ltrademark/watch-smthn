@@ -27,7 +27,8 @@ def _is_windows() -> bool:
 
 
 _KNOWN_INSTALL_PATHS: dict[str, tuple[str, ...]] = {
-    "vlc": ("VideoLAN/VLC/vlc.exe", "Programs/VideoLAN/VLC/vlc.exe"),
+    "vlc": ("VideoLAN/VLC/vlc.exe", "Programs/VideoLAN/VLC/vlc.exe",
+            "Microsoft/WinGet/Links/vlc.exe"),
     "mpv": ("mpv/mpv.exe", "Programs/mpv/mpv.exe"),
     "streamlink": ("Streamlink/bin/streamlink.exe",),
     # winget's portable packages (Gyan.FFmpeg) link their tools here.
@@ -36,6 +37,13 @@ _KNOWN_INSTALL_PATHS: dict[str, tuple[str, ...]] = {
              "Programs/Microsoft VS Code/Code.exe"),
     "notepad++": ("Notepad++/notepad++.exe",),
     "notepad": ("System32/notepad.exe",),
+}
+
+# Where winget unpacks a portable zip: under LOCALAPPDATA, in a folder named
+# after the package id, then the zip's own versioned top folder.
+_WINGET_PACKAGE_GLOBS: dict[str, str] = {
+    "vlc": "Microsoft/WinGet/Packages/VideoLAN.VLC_*/vlc-*/vlc.exe",
+    "ffplay": "Microsoft/WinGet/Packages/Gyan.FFmpeg_*/ffmpeg-*/bin/ffplay.exe",
 }
 
 # Tried in order on Windows once the file association is not usable.  code
@@ -78,6 +86,13 @@ def resolve_executable(name: str) -> Optional[str]:
             candidate = root / relative
             if candidate.is_file():
                 return str(candidate)
+    # winget's per-user portable installs unpack into a versioned folder.
+    pattern = _WINGET_PACKAGE_GLOBS.get(name)
+    if pattern:
+        for root in _known_install_roots():
+            for candidate in sorted(root.glob(pattern), reverse=True):
+                if candidate.is_file():
+                    return str(candidate)
     return None
 
 

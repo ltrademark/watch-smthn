@@ -110,7 +110,8 @@ done
 say ""
 if printf '%s\n' "$report" | grep -q '^missing player'; then
     say "Not ready yet. Install a player, then run this script again:"
-    say "  media player: $installer mpv    (or vlc, or ffplay from ffmpeg)"
+    say "  media player: watch-smthn --setup    (picks and installs one for you)"
+    say "                or: $installer mpv    (or vlc, or ffplay from ffmpeg)"
 fi
 if printf '%s\n' "$report" | grep -q '^warning .*opener'; then
     if [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null; then

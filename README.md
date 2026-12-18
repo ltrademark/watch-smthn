@@ -56,7 +56,7 @@ On Linux and WSL the command is linked into `~/.local/bin`; on Windows `.venv-wi
 
 Run in a terminal, both installers open a short setup wizard after installing watch-smthn: tick what you want and it installs it, then the report shows where everything ended up.
 
-- **mpv**, **VLC** and **ffplay** (part of ffmpeg) come from your package manager: apt, dnf, pacman or zypper on Linux and WSL (`sudo` asks for your password), winget on Windows, or Chocolatey when you pick it (Windows asks for admin rights).
+- **mpv**, **VLC** and **ffplay** (part of ffmpeg) come from your package manager: apt, dnf, pacman or zypper on Linux and WSL (`sudo` asks for your password), winget on Windows, or Chocolatey when you pick it. On Windows, VLC and ffplay install just for you with winget, while mpv's only Windows build installs for everyone, so it asks for admin rights; so does everything through Chocolatey. The wizard marks those.
 - **streamlink**, for Twitch and YouTube rows, goes into watch-smthn's own venv with pip, so it needs no `sudo` and stays current.
 - **wslu**, on WSL only, lets `Open in browser` reach your Windows browser.
 

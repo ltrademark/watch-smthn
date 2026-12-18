@@ -35,25 +35,50 @@ if ($LASTEXITCODE -ne 0) {
 # here because the old shared layout left an entry for .venv\Scripts behind
 # and that directory belongs to the Linux side now. Only new terminals see
 # these entries, which is why the report below still warns until then.
+#
+# The user PATH is read and written raw, straight from the registry: going
+# through [Environment] would expand entries like %USERPROFILE%\bin into fixed
+# paths and save the whole value as a plain string. Entries are compared by
+# what they expand to, and everything else is written back exactly as found.
+function Get-UserPath {
+    $key = Get-Item -Path 'HKCU:\Environment' -ErrorAction SilentlyContinue
+    if (-not $key) { return '' }
+    return [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+}
+function Set-UserPath([string[]]$Entries) {
+    $value = $Entries -join ';'
+    if ($value) {
+        New-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value $value -PropertyType ExpandString -Force | Out-Null
+    } else {
+        Remove-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -ErrorAction SilentlyContinue
+    }
+    # A registry write alone doesn't reach Explorer; this round trip
+    # broadcasts the change, so new terminals pick it up.
+    [Environment]::SetEnvironmentVariable('WATCH_SMTHN_PATH_CHANGED', '1', 'User')
+    [Environment]::SetEnvironmentVariable('WATCH_SMTHN_PATH_CHANGED', $null, 'User')
+}
+function Test-SameDir([string]$Entry, [string]$Dir) {
+    return $Entry -and ([Environment]::ExpandEnvironmentVariables($Entry).TrimEnd('\') -eq $Dir.TrimEnd('\'))
+}
+
 $venvScripts = Join-Path $PSScriptRoot ".venv-win\Scripts"
 $legacyScripts = Join-Path $PSScriptRoot ".venv\Scripts"
-$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+$userPath = Get-UserPath
 $entries = @()
 if ($userPath) {
-    $entries = @($userPath -split ';' | Where-Object { $_ })
+    $entries = @($userPath -split ';')
 }
-if ($entries -contains $legacyScripts) {
-    $entries = @($entries | Where-Object { $_ -ne $legacyScripts })
+if (@($entries | Where-Object { Test-SameDir $_ $legacyScripts }).Count) {
+    $entries = @($entries | Where-Object { -not (Test-SameDir $_ $legacyScripts) })
     try {
-        $joined = $entries -join ';'
-        if (-not $entries) { $joined = $null }
-        [Environment]::SetEnvironmentVariable("Path", $joined, "User")
+        Set-UserPath $entries
         Say "removed the old PATH entry for .venv\Scripts (Windows now uses .venv-win)"
     } catch {
         Say "could not update your user PATH: $($_.Exception.Message)"
     }
 }
-if (($entries -contains $venvScripts) -and -not (Test-Path ".\.venv-win\Scripts\watch-smthn.exe")) {
+$onPath = @($entries | Where-Object { Test-SameDir $_ $venvScripts }).Count -gt 0
+if ($onPath -and -not (Test-Path ".\.venv-win\Scripts\watch-smthn.exe")) {
     Say "note: watch-smthn.exe is missing from .venv-win\Scripts although it is on your PATH"
     Say "      the venv is rebuilt below"
 }
@@ -96,7 +121,7 @@ if (-not (Test-Path ".venv-win")) {
 }
 
 Say "installing watch-smthn and its dependencies"
-& ".\.venv-win\Scripts\python.exe" -m pip install --quiet -e .
+& ".\.venv-win\Scripts\python.exe" -m pip install --quiet --disable-pip-version-check -e .
 if ($LASTEXITCODE -ne 0) {
     throw "pip install -e . failed"
 }
@@ -104,11 +129,11 @@ if ($LASTEXITCODE -ne 0) {
 # Put .venv-win\Scripts first on the user PATH so the command works from any
 # directory, and so an older copy elsewhere on PATH (a clone set up before,
 # say) can't quietly run instead. The entry is computed near the top.
-$front = @($venvScripts) + @($entries | Where-Object { $_.TrimEnd('\') -ne $venvScripts })
+$front = @($venvScripts) + @($entries | Where-Object { -not (Test-SameDir $_ $venvScripts) })
 if (($entries -join ';') -ne ($front -join ';')) {
     try {
-        [Environment]::SetEnvironmentVariable("Path", ($front -join ';'), "User")
-        if ($entries -contains $venvScripts) {
+        Set-UserPath $front
+        if ($onPath) {
             Say "moved $venvScripts to the front of your user PATH"
         } else {
             Say "added $venvScripts to your user PATH"
@@ -148,7 +173,8 @@ Write-Host $report
 if ($report -match "missing player") {
     Say ""
     Say "Not ready yet. Install a player, then run this script again:"
-    Say "  media player: winget install mpv    (or vlc, or ffmpeg for ffplay)"
+    Say "  media player: watch-smthn --setup    (picks and installs one for you)"
+    Say "                or: winget install shinchiro.mpv    (or VideoLAN.VLC, or Gyan.FFmpeg for ffplay)"
 }
 if ($report -match "warning .*streamlink") {
     Say "  optional:     winget install streamlink    (only for custom streamlink sources)"

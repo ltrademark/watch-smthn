@@ -100,6 +100,17 @@ check("only apt needs a refresh", deps.refresh_commands("dnf") == [] and deps.re
 check("winget installs one package per command",
       [c[3] for c in deps.install_commands("winget", ["shinchiro.mpv", "VideoLAN.VLC"])]
       == ["shinchiro.mpv", "VideoLAN.VLC"])
+vlc_cmd, mpv_cmd = deps.install_commands("winget", ["VideoLAN.VLC", "shinchiro.mpv"])
+check("winget installs VLC per user, so no admin prompt",
+      vlc_cmd[5:7] == ["--scope", "user"] and "--scope" not in mpv_cmd, f"{vlc_cmd} {mpv_cmd}")
+with patched(deps, "is_admin", lambda: False):
+    check("mpv through winget is flagged as asking for admin",
+          deps.needs_admin(deps.DEPS_BY_KEY["mpv"], "winget")
+          and not deps.needs_admin(deps.DEPS_BY_KEY["vlc"], "winget")
+          and not deps.needs_admin(deps.DEPS_BY_KEY["streamlink"], "choco")
+          and deps.needs_admin(deps.DEPS_BY_KEY["vlc"], "choco"))
+with patched(deps, "is_admin", lambda: True):
+    check("nothing is flagged in an admin shell", not deps.needs_admin(deps.DEPS_BY_KEY["mpv"], "winget"))
 check("pip installs into this venv's python",
       deps.install_commands("pip", ["streamlink"])[0][:4] == [sys.executable, "-m", "pip", "install"])
 with patched(deps, "is_admin", lambda: True):
@@ -133,6 +144,13 @@ with patched(launchers.sys, "executable", str(venv_bin / "python")), \
           launchers.resolve_tool("streamlink", {"streamlink": "/opt/sl"}) == "/opt/sl")
     check("tools not in the venv fall back to discovery",
           launchers.resolve_tool("ffplay") == "/usr/bin/ffplay")
+portable = SANDBOX_HOME / "lad" / "Microsoft/WinGet/Packages/VideoLAN.VLC_x_y/vlc-3.0.24/vlc.exe"
+portable.parent.mkdir(parents=True)
+portable.write_text("")
+with patched(launchers.shutil, "which", lambda name: None), \
+        patched(launchers, "_known_install_roots", lambda: [SANDBOX_HOME / "lad"]):
+    check("a per-user portable VLC from winget is found",
+          launchers.resolve_executable("vlc") == str(portable), str(launchers.resolve_executable("vlc")))
 reset_home()
 
 # -- the record of what watch-smthn installed ------------------------------------------------
@@ -240,8 +258,8 @@ if posix:
               any(line.startswith("mpv, uninstalled with apt") for line in lines)
               and not any(line.startswith("streamlink") for line in lines)
               and any("config.yaml" in line for line in lines)
-              and any("(the app" in line for line in lines)
-              and any("(the watch-smthn command)" in line for line in lines), "\n".join(lines))
+              and any(line.startswith("the app, its Python packages") for line in lines)
+              and any(line.startswith("the watch-smthn command:") for line in lines), "\n".join(lines))
         run = Runner()
         lines, out = collect()
         code = manage.run_uninstall(
@@ -251,6 +269,9 @@ if posix:
     check("the install folder and the command link are gone",
           code == 0 and not root.exists() and not (SANDBOX_HOME / ".local/bin/watch-smthn").is_symlink(),
           "\n".join(lines))
+    check("it says it's done, and why the config folder stayed",
+          any(line.strip() == "watch-smthn has been removed." for line in lines)
+          and any(line.startswith("kept ~") and "other files" in line for line in lines), "\n".join(lines))
     check("settings go, a file of the user's own stays",
           not (cfg / "config.yaml").exists() and not (cfg / "favorites.json").exists()
           and (cfg / "my-notes.txt").exists())
@@ -309,7 +330,9 @@ check("Windows removes the app from a new window once this one exits",
       f"Wait-Process -Id {os.getpid()}" in script and "Remove-Item -LiteralPath" in script
       and str(root) in script and root.exists(), script)
 check("and takes its folder off the user PATH",
-      "SetEnvironmentVariable('Path'" in script and str(root / ".venv-win" / "Scripts") in script, script)
+      "DoNotExpandEnvironmentNames" in script and "-PropertyType ExpandString" in script
+      and "SetEnvironmentVariable('Path'" not in script
+      and str(root / ".venv-win" / "Scripts") in script, script)
 reset_home()
 
 check("~ shortens paths in the home folder",
@@ -342,6 +365,11 @@ async def wizards():
     async with app.run_test(size=(100, 34)) as pilot:
         await pilot.pause(0.2)
         check("with a player found, nothing starts ticked", app.query_one("#deps").selected == [])
+        notes = []
+        app.notify = lambda msg, **kw: notes.append(msg)
+        await pilot.click("#install")
+        await pilot.pause(0.2)
+        check("install with nothing ticked asks for a tick", notes and app.is_running, str(notes))
         await pilot.click("#manager-choco")
         await pilot.pause(0.2)
         check("picking Chocolatey switches the manager", app.manager == "choco", str(app.manager))

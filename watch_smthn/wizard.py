@@ -18,7 +18,7 @@ from textual.screen import Screen
 from textual.widgets import Button, Label, RadioButton, RadioSet, SelectionList, Static
 from textual.widgets.selection_list import Selection
 
-from .deps import MANAGER_NAMES, PLAYER_KEYS, Dep, Installed
+from .deps import MANAGER_NAMES, PLAYER_KEYS, Dep, Installed, needs_admin
 from .theme import THEME_NAME, WATCH_SMTHN_THEME
 
 WIZARD_CSS = """
@@ -27,7 +27,7 @@ Screen {
     background: #000000;
 }
 #wizard {
-    width: 76;
+    width: 90;
     max-width: 100%;
     height: auto;
     max-height: 100%;
@@ -82,7 +82,14 @@ RadioSet {
     text-style: bold;
 }
 .item {
-    padding-left: 4;
+    height: auto;
+}
+.bullet {
+    width: 4;
+    padding-left: 2;
+}
+.item-text {
+    width: 1fr;
 }
 """
 
@@ -127,8 +134,11 @@ class SetupApp(_WizardApp):
 
     def _selections(self) -> list[Selection]:
         no_player = not any(where for dep, where in self.statuses if dep.key in PLAYER_KEYS)
-        return [Selection(f"{dep.name}  [dim]{dep.blurb}[/dim]", dep.key,
-                          no_player and dep.key == "mpv")
+        def prompt(dep: Dep) -> str:
+            admin = "  [$warning]asks for admin[/]" if needs_admin(dep, self.manager) else ""
+            return f"{dep.name}  [dim]{dep.blurb}[/dim]{admin}"
+
+        return [Selection(prompt(dep), dep.key, no_player and dep.key == "mpv")
                 for dep in self._installable()]
 
     def _unavailable_text(self) -> str:
@@ -149,6 +159,7 @@ class SetupApp(_WizardApp):
                     for i, manager in enumerate(self.managers):
                         yield RadioButton(MANAGER_NAMES.get(manager, manager), value=i == 0,
                                           id=f"manager-{manager}")
+            yield Label("Install", id="install-heading", classes="lead")
             yield SelectionList[str](*self._selections(), id="deps")
             yield Static(self._unavailable_text(), id="unavailable", classes="note")
             found = [(dep, where) for dep, where in self.statuses if where]
@@ -169,10 +180,13 @@ class SetupApp(_WizardApp):
     def _sync(self) -> None:
         deps = self.query_one("#deps", SelectionList)
         deps.display = bool(self._installable())
-        self.query_one("#unavailable", Static).update(self._unavailable_text())
+        self.query_one("#install-heading").display = deps.display
+        text = self._unavailable_text()
         if not self._missing():
-            self.query_one("#unavailable", Static).update(
-                "Everything watch-smthn can install is already here.")
+            text = "Everything watch-smthn can install is already here."
+        note = self.query_one("#unavailable", Static)
+        note.update(text)
+        note.display = bool(text)
 
     @on(RadioSet.Changed, "#manager")
     def _manager_changed(self, event: RadioSet.Changed) -> None:
@@ -182,6 +196,7 @@ class SetupApp(_WizardApp):
         deps.clear_options()
         deps.add_options([Selection(s.prompt, s.value, s.value in keep)
                           for s in self._selections()])
+        deps.refresh()
         self._sync()
 
     @on(Button.Pressed, "#skip")
@@ -191,6 +206,9 @@ class SetupApp(_WizardApp):
     @on(Button.Pressed, "#install")
     def _install(self) -> None:
         keys = list(self.query_one("#deps", SelectionList).selected)
+        if not keys and self._installable():
+            self.notify("Tick something to install, or Skip.", severity="warning")
+            return
         self.exit(SetupChoice(self.manager, keys) if keys else None)
 
 
@@ -221,7 +239,9 @@ class _ConfirmScreen(Screen):
         with VerticalScroll(id="wizard"):
             yield Static("This removes:", classes="lead")
             for line in self.lines:
-                yield Static(f"• {line}", classes="item")
+                with Horizontal(classes="item"):
+                    yield Static("•", classes="bullet")
+                    yield Static(line, classes="item-text")
             yield Static("This can't be undone.", classes="danger")
             with Horizontal(id="buttons"):
                 yield Button("Back", id="back")
@@ -265,11 +285,11 @@ class UninstallApp(_WizardApp):
         packages = ", ".join(e.label for e in self.installed)
         return [
             Selection("All", ALL, False),
-            Selection(f"watch-smthn  [dim]{self.app_note or 'installed with pip: run pip uninstall watch-smthn'}[/dim]",
+            Selection(f"watch-smthn  [dim]{self.app_note or 'installed with pip: pip uninstall watch-smthn'}[/dim]",
                       APP, self.app_note is not None, disabled=self.app_note is None),
             Selection(f"Settings & data  [dim]{self.settings_note}[/dim]", SETTINGS, False),
             Selection("Players & tools watch-smthn installed  [dim]"
-                      f"{packages or 'none: nothing was installed through watch-smthn'}[/dim]",
+                      f"{packages or 'none so far'}[/dim]",
                       PACKAGES, False, disabled=not self.installed),
         ]
 

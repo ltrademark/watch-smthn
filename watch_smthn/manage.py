@@ -310,7 +310,7 @@ def run_uninstall(out: Out = print, runner: Runner = run_command, app_factory=No
     if app_factory is None:
         from .wizard import UninstallApp
         app_factory = UninstallApp
-    settings_note = f"config, favorites, logs in {tilde(CONFIG_DIRS[0])}"
+    settings_note = f"config, favorites and logs in {tilde(CONFIG_DIRS[0])}"
     choice = app_factory(app_note(), settings_note, deps.load_manifest(), describe).run()
     if not choice:
         out("Nothing removed.")

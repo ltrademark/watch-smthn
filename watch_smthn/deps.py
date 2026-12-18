@@ -38,11 +38,16 @@ MANAGER_NAMES = {"apt": "apt", "dnf": "dnf", "pacman": "pacman", "zypper": "zypp
                  "winget": "winget", "choco": "Chocolatey", PIP: "pip"}
 
 
+PLAYERS, TOOLS = "players", "tools"
+SECTIONS = ((PLAYERS, "Video players"), (TOOLS, "Other tools"))
+
+
 @dataclass(frozen=True)
 class Dep:
     key: str
     name: str
-    blurb: str
+    about: str  # what it is, in plain words, for the wizards
+    section: str
     tool: str
     packages: dict[str, str] = field(default_factory=dict)
     pip: Optional[str] = None
@@ -57,18 +62,23 @@ class Dep:
 
 
 DEPS: tuple[Dep, ...] = (
-    Dep("mpv", "mpv", "recommended player", "mpv",
+    Dep("mpv", "mpv", "A small, fast video player. The best pick if you're not sure.",
+        PLAYERS, "mpv",
         {"apt": "mpv", "dnf": "mpv", "pacman": "mpv", "zypper": "mpv",
          "winget": "shinchiro.mpv", "choco": "mpv"}),
-    Dep("vlc", "VLC", "player", "vlc",
+    Dep("vlc", "VLC", "A popular, full-featured player with its own menus and controls.",
+        PLAYERS, "vlc",
         {"apt": "vlc", "dnf": "vlc", "pacman": "vlc", "zypper": "vlc",
          "winget": "VideoLAN.VLC", "choco": "vlc"}),
-    Dep("ffplay", "ffplay", "lightweight player, part of ffmpeg", "ffplay",
+    Dep("ffplay", "ffplay", "A bare-bones player that comes with FFmpeg. Just the video, no menus.",
+        PLAYERS, "ffplay",
         {"apt": "ffmpeg", "dnf": "ffmpeg-free", "pacman": "ffmpeg", "zypper": "ffmpeg",
          "winget": "Gyan.FFmpeg", "choco": "ffmpeg"}),
-    Dep("streamlink", "streamlink", "plays Twitch / YouTube rows", "streamlink",
-        pip="streamlink"),
-    Dep("wslu", "wslu", "lets WSL open your Windows browser", "wslview",
+    Dep("streamlink", "streamlink",
+        "Needed to watch Twitch, YouTube and other live streams. It hands the stream to your player.",
+        TOOLS, "streamlink", pip="streamlink"),
+    Dep("wslu", "wslu", "Lets watch-smthn open web pages in your Windows browser from WSL.",
+        TOOLS, "wslview",
         {"apt": "wslu"}, wsl_only=True),
 )
 DEPS_BY_KEY = {dep.key: dep for dep in DEPS}

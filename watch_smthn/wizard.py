@@ -15,10 +15,10 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, Label, RadioButton, RadioSet, SelectionList, Static
-from textual.widgets.selection_list import Selection
+from textual.widgets import Button, Checkbox, Label, RadioButton, RadioSet, Static
 
-from .deps import MANAGER_NAMES, PLAYER_KEYS, Dep, Installed, needs_admin
+from .deps import (DEPS_BY_KEY, MANAGER_NAMES, PIP, PLAYER_KEYS, SECTIONS, TOOLS, Dep,
+                   Installed, needs_admin)
 from .theme import THEME_NAME, WATCH_SMTHN_THEME
 
 WIZARD_CSS = """
@@ -52,13 +52,6 @@ Screen {
 .found {
     color: $success;
 }
-SelectionList {
-    height: auto;
-    max-height: 12;
-    border: none;
-    background: #0a0a0a;
-    padding: 0;
-}
 RadioSet {
     border: none;
     background: #0a0a0a;
@@ -80,6 +73,31 @@ RadioSet {
 }
 .lead {
     text-style: bold;
+}
+.section {
+    margin-top: 1;
+    color: $primary;
+    text-style: bold;
+}
+.section-note {
+    color: $text-muted;
+    padding-left: 2;
+}
+Checkbox {
+    border: none;
+    background: #0a0a0a;
+    padding: 0;
+    width: 100%;
+}
+Checkbox:focus > .toggle--label {
+    text-style: bold underline;
+}
+.about {
+    color: $text-muted;
+    padding-left: 4;
+}
+#all {
+    margin-top: 1;
 }
 .item {
     height: auto;
@@ -114,8 +132,19 @@ class SetupChoice:
     keys: list[str]
 
 
+def _row(box: Checkbox, about: str, key: str) -> ComposeResult:
+    """A checklist row: the checkbox, then what it is on the line below."""
+    yield box
+    yield Static(about, id=f"about-{key}", classes="about")
+
+
 class SetupApp(_WizardApp):
-    """Tick the players and tools to install; returns a SetupChoice or None."""
+    """Tick the players and tools to install; returns a SetupChoice or None.
+
+    Each section (video players, other tools) lists what can be installed,
+    each with a line saying what it is, and names what's already there
+    instead of offering it again.
+    """
 
     TITLE = "watch-smthn setup"
 
@@ -132,41 +161,46 @@ class SetupApp(_WizardApp):
         return [d for d in self._missing()
                 if d.pip or (self.manager and d.package_for(self.manager))]
 
-    def _selections(self) -> list[Selection]:
-        no_player = not any(where for dep, where in self.statuses if dep.key in PLAYER_KEYS)
-        def prompt(dep: Dep) -> str:
-            admin = "  [$warning]asks for admin[/]" if needs_admin(dep, self.manager) else ""
-            return f"{dep.name}  [dim]{dep.blurb}[/dim]{admin}"
+    def _sections(self) -> list[tuple[str, str]]:
+        present = {dep.section for dep, _ in self.statuses}
+        return [(key, title) for key, title in SECTIONS if key in present]
 
-        return [Selection(prompt(dep), dep.key, no_player and dep.key == "mpv")
-                for dep in self._installable()]
+    def _label(self, dep: Dep) -> str:
+        admin = "  [$warning]asks for admin[/]" if needs_admin(dep, self.manager) else ""
+        return f"[b]{dep.name}[/b]{admin}"
 
-    def _unavailable_text(self) -> str:
-        names = [d.name for d in self._missing() if d not in self._installable()]
-        if not names:
-            return ""
-        how = (f"with {MANAGER_NAMES.get(self.manager, self.manager)}" if self.manager
-               else "without a package manager (apt, dnf, pacman, zypper, winget or choco)")
-        return f"Can't install {how}: {', '.join(names)}"
+    def _section_note(self, section: str) -> str:
+        found = [dep.name for dep, where in self.statuses if where and dep.section == section]
+        cant = [d.name for d in self._missing() if d.section == section and d not in self._installable()]
+        lines = []
+        if found:
+            lines.append(f"✓ Already installed: {', '.join(found)}")
+        if cant:
+            how = (f"with {MANAGER_NAMES.get(self.manager, self.manager)}" if self.manager
+                   else "without a package manager")
+            lines.append(f"Can't install {how}: {', '.join(cant)}")
+        return "\n".join(lines)
 
     def compose(self) -> ComposeResult:
+        no_player = not any(where for dep, where in self.statuses if dep.key in PLAYER_KEYS)
         with VerticalScroll(id="wizard"):
-            yield Static("Pick anything you'd like installed. You can come back to this any "
-                         "time with [b]watch-smthn --setup[/b].", classes="intro")
+            yield Static("Tick what you'd like installed, then press [b]Install selected[/b]. "
+                         "You can come back to this any time with [b]watch-smthn --setup[/b].",
+                         classes="intro")
             if len(self.managers) > 1:
-                yield Label("Install with", classes="heading")
+                yield Label("Install with", classes="lead")
                 with RadioSet(id="manager"):
                     for i, manager in enumerate(self.managers):
                         yield RadioButton(MANAGER_NAMES.get(manager, manager), value=i == 0,
                                           id=f"manager-{manager}")
-            yield Label("Install", id="install-heading", classes="lead")
-            yield SelectionList[str](*self._selections(), id="deps")
-            yield Static(self._unavailable_text(), id="unavailable", classes="note")
-            found = [(dep, where) for dep, where in self.statuses if where]
-            if found:
-                yield Label("Already installed", classes="heading")
-                for dep, where in found:
-                    yield Static(f"[b]✓[/b] {dep.name}  [dim]{where}[/dim]", classes="found")
+            for section, title in self._sections():
+                yield Label(title, classes="section")
+                for dep in self._missing():
+                    if dep.section == section:
+                        box = Checkbox(self._label(dep), no_player and dep.key == "mpv",
+                                       id=f"dep-{dep.key}", classes="dep")
+                        yield from _row(box, dep.about, dep.key)
+                yield Static("", id=f"note-{section}", classes="section-note")
             with Horizontal(id="buttons"):
                 yield Button("Skip", id="skip")
                 yield Button("Install selected", id="install", variant="primary")
@@ -175,29 +209,32 @@ class SetupApp(_WizardApp):
         super().on_mount()
         self.query_one("#wizard").border_title = "watch-smthn setup"
         self._sync()
-        self.query_one("#deps").focus()
+        boxes = [b for b in self.query(".dep") if b.display]
+        (boxes[0] if boxes else self.query_one("#install")).focus()
 
     def _sync(self) -> None:
-        deps = self.query_one("#deps", SelectionList)
-        deps.display = bool(self._installable())
-        self.query_one("#install-heading").display = deps.display
-        text = self._unavailable_text()
-        if not self._missing():
-            text = "Everything watch-smthn can install is already here."
-        note = self.query_one("#unavailable", Static)
-        note.update(text)
-        note.display = bool(text)
+        """Show what the chosen manager can install, and its admin hints."""
+        installable = self._installable()
+        for dep in self._missing():
+            box = self.query_one(f"#dep-{dep.key}", Checkbox)
+            box.display = dep in installable
+            self.query_one(f"#about-{dep.key}").display = box.display
+            box.label = self._label(dep)
+            if not box.display:
+                box.value = False
+        for section, _ in self._sections():
+            note = self.query_one(f"#note-{section}", Static)
+            note.update(self._section_note(section))
+            note.display = bool(self._section_note(section))
 
     @on(RadioSet.Changed, "#manager")
     def _manager_changed(self, event: RadioSet.Changed) -> None:
         self.manager = (event.pressed.id or "").removeprefix("manager-")
-        deps = self.query_one("#deps", SelectionList)
-        keep = set(deps.selected)
-        deps.clear_options()
-        deps.add_options([Selection(s.prompt, s.value, s.value in keep)
-                          for s in self._selections()])
-        deps.refresh()
         self._sync()
+
+    def selected(self) -> list[str]:
+        return [b.id.removeprefix("dep-") for b in self.query(".dep").results(Checkbox)
+                if b.value and b.display]
 
     @on(Button.Pressed, "#skip")
     def _skip(self) -> None:
@@ -205,7 +242,7 @@ class SetupApp(_WizardApp):
 
     @on(Button.Pressed, "#install")
     def _install(self) -> None:
-        keys = list(self.query_one("#deps", SelectionList).selected)
+        keys = self.selected()
         if not keys and self._installable():
             self.notify("Tick something to install, or Skip.", severity="warning")
             return
@@ -213,9 +250,6 @@ class SetupApp(_WizardApp):
 
 
 # -- uninstall --------------------------------------------------------------------------
-
-ALL, APP, SETTINGS, PACKAGES = "all", "app", "settings", "packages"
-
 
 @dataclass
 class UninstallChoice:
@@ -264,11 +298,14 @@ class _ConfirmScreen(Screen):
 
 
 class UninstallApp(_WizardApp):
-    """Pick what to remove, then confirm; returns an UninstallChoice or None.
+    """watch-smthn itself always goes; pick what else to remove, then confirm.
 
-    ``app_note`` describes what removing watch-smthn itself means for this
-    install, or is None when it can't remove itself (a pip install).
-    ``describe`` turns a choice into the exact lines the confirm step lists.
+    ``app_note`` says what removing watch-smthn means for this install, or is
+    None when it can't remove itself (a pip install), in which case only the
+    extras below are on offer. Players and tools come from watch-smthn's own
+    record of what it installed, one row each. ``describe`` turns a choice
+    into the exact lines the confirm step lists. Returns an UninstallChoice,
+    or None when cancelled.
     """
 
     TITLE = "Uninstall watch-smthn"
@@ -281,23 +318,53 @@ class UninstallApp(_WizardApp):
         self.installed = installed
         self.describe = describe
 
-    def _options(self) -> list[Selection]:
-        packages = ", ".join(e.label for e in self.installed)
-        return [
-            Selection("All", ALL, False),
-            Selection(f"watch-smthn  [dim]{self.app_note or 'installed with pip: pip uninstall watch-smthn'}[/dim]",
-                      APP, self.app_note is not None, disabled=self.app_note is None),
-            Selection(f"Settings & data  [dim]{self.settings_note}[/dim]", SETTINGS, False),
-            Selection("Players & tools watch-smthn installed  [dim]"
-                      f"{packages or 'none so far'}[/dim]",
-                      PACKAGES, False, disabled=not self.installed),
-        ]
+    def _goes_with_app(self, entry: Installed) -> bool:
+        """pip installs live in watch-smthn's own venv and leave with it."""
+        return entry.manager == PIP and self.app_note is not None
+
+    def _section_of(self, entry: Installed) -> str:
+        dep = DEPS_BY_KEY.get(entry.key)
+        return dep.section if dep else TOOLS
+
+    def _entries(self, section: str) -> list[tuple[int, Installed]]:
+        return [(i, e) for i, e in enumerate(self.installed)
+                if self._section_of(e) == section and not self._goes_with_app(e)]
+
+    def _note(self, section: str) -> str:
+        riders = [DEPS_BY_KEY[e.key].name if e.key in DEPS_BY_KEY else e.key
+                  for e in self.installed
+                  if self._section_of(e) == section and self._goes_with_app(e)]
+        if riders:
+            return f"{', '.join(riders)} lives inside watch-smthn, so it goes with it."
+        if not self._entries(section):
+            return "None installed by watch-smthn."
+        return ""
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="wizard"):
-            yield Static("Pick what to remove. Players you installed yourself are never "
-                         "touched; only ones watch-smthn installed are listed.", classes="intro")
-            yield SelectionList[str](*self._options(), id="parts")
+            if self.app_note:
+                yield Static(f"This removes watch-smthn: {self.app_note}.", classes="intro")
+            else:
+                yield Static("watch-smthn was installed with pip, so remove it with "
+                             "[b]pip uninstall watch-smthn[/b]. You can still remove "
+                             "the items below.", classes="intro")
+            yield Static("Also remove (players you installed yourself are never listed):",
+                         classes="lead")
+            yield Checkbox("Everything below", id="all")
+            yield Label("Settings & data", classes="section")
+            yield from _row(Checkbox("[b]Your settings[/b]", id="rm-settings", classes="part"),
+                            self.settings_note, "settings")
+            for section, title in SECTIONS:
+                yield Label(title, classes="section")
+                for i, entry in self._entries(section):
+                    dep = DEPS_BY_KEY.get(entry.key)
+                    how = MANAGER_NAMES.get(entry.manager, entry.manager)
+                    box = Checkbox(f"[b]{dep.name if dep else entry.key}[/b]",
+                                   id=f"rm-pkg-{i}", classes="part")
+                    yield from _row(box, f"installed by watch-smthn with {how}", f"pkg-{i}")
+                note = self._note(section)
+                if note:
+                    yield Static(note, classes="section-note")
             with Horizontal(id="buttons"):
                 yield Button("Cancel", id="cancel")
                 yield Button("Continue", id="continue", variant="primary")
@@ -305,30 +372,33 @@ class UninstallApp(_WizardApp):
     def on_mount(self) -> None:
         super().on_mount()
         self.query_one("#wizard").border_title = "Uninstall watch-smthn"
-        self.query_one("#parts").focus()
+        self.query_one("#all").focus()
 
-    def _enabled(self) -> list[str]:
-        parts = self.query_one("#parts", SelectionList)
-        return [parts.get_option_at_index(i).value for i in range(parts.option_count)
-                if not parts.get_option_at_index(i).disabled
-                and parts.get_option_at_index(i).value != ALL]
+    def _parts(self) -> list[Checkbox]:
+        return list(self.query(".part").results(Checkbox))
 
-    @on(SelectionList.SelectionToggled, "#parts")
-    def _toggled(self, event: SelectionList.SelectionToggled) -> None:
-        parts = self.query_one("#parts", SelectionList)
-        value = event.selection.value
-        if value == ALL:
-            for key in self._enabled():
-                (parts.select if ALL in parts.selected else parts.deselect)(key)
-        elif all(k in parts.selected for k in self._enabled()):
-            parts.select(ALL)
-        else:
-            parts.deselect(ALL)
+    @on(Checkbox.Changed)
+    def _changed(self, event: Checkbox.Changed) -> None:
+        box = self.query_one("#all", Checkbox)
+        if event.checkbox is box:
+            for part in self._parts():
+                if part.value != event.value:
+                    with part.prevent(Checkbox.Changed):
+                        part.value = event.value
+            return
+        ticked = all(p.value for p in self._parts())
+        if box.value != ticked:
+            with box.prevent(Checkbox.Changed):
+                box.value = ticked
 
     def choice(self) -> UninstallChoice:
-        picked = set(self.query_one("#parts", SelectionList).selected)
-        return UninstallChoice(app=APP in picked, settings=SETTINGS in picked,
-                               packages=list(self.installed) if PACKAGES in picked else [])
+        picked = {int(p.id.removeprefix("rm-pkg-")) for p in self._parts()
+                  if p.value and p.id.startswith("rm-pkg-")}
+        packages = [e for i, e in enumerate(self.installed)
+                    if i in picked or self._goes_with_app(e)]
+        return UninstallChoice(app=self.app_note is not None,
+                               settings=self.query_one("#rm-settings", Checkbox).value,
+                               packages=packages)
 
     @on(Button.Pressed, "#cancel")
     def _cancel(self) -> None:

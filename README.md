@@ -28,6 +28,8 @@ Windows, from PowerShell, one line (no git needed):
 irm https://raw.githubusercontent.com/ltrademark/watch-smthn/master/watch-smthn.ps1 | iex
 ```
 
+Both print one line, open the [setup wizard](#installing-players), then say what's left to do. To see every step and the full dependency report, add `--verbose` (`curl ... | bash -s -- --verbose`, or `.\install.ps1 --verbose`), or set `WATCH_SMTHN_VERBOSE=1` first (`$env:WATCH_SMTHN_VERBOSE = 1` in PowerShell, since `irm | iex` can't take flags). `WATCH_SMTHN_DEBUG` does the same.
+
 Each one-liner downloads the source archive from GitHub into `~/.local/share/watch-smthn` (Windows: `%LOCALAPPDATA%\watch-smthn`) and runs the same installer a checkout gives you, so both routes end in the same place; the tree is identical, only its root differs, which is how the by-hand paths below work with the location swapped. It installs the newest release (a `vX.Y.Z` tag), or `master` while the repository has no release yet. Re-running it refreshes the source and keeps the existing venv, so it doubles as an update; see [Updating](#updating) for the shorter way. It executes code from this repository without asking; download the script and read it first if you would rather not pipe it.
 
 With git, which is what you want if you plan to contribute:
@@ -60,7 +62,7 @@ Run in a terminal, both installers open a short setup wizard after installing wa
 - **streamlink**, for Twitch and YouTube rows, goes into watch-smthn's own venv with pip, so it needs no `sudo` and stays current.
 - **wslu**, on WSL only, lets `Open in browser` reach your Windows browser.
 
-Anything already installed is listed as found and left alone. Run the wizard again any time with `watch-smthn --setup`. It is skipped in CI, during `--update`, and when `WATCH_SMTHN_NO_SETUP=1` is set. Everything it installs is written to `~/.config/watch-smthn/installed.json`, which is how uninstalling knows what is safe to remove.
+Each option says what it is, grouped under **Video players** and **Other tools**. Anything already installed is listed as found and left alone. Run the wizard again any time with `watch-smthn --setup`. It is skipped in CI, during `--update`, and when `WATCH_SMTHN_NO_SETUP=1` is set. Everything it installs is written to `~/.config/watch-smthn/installed.json`, which is how uninstalling knows what is safe to remove.
 
 ### Uninstalling
 
@@ -68,13 +70,12 @@ Anything already installed is listed as found and left alone. Run the wizard aga
 watch-smthn --uninstall
 ```
 
-Pick what to remove, check the list of exactly what that means, then confirm:
+watch-smthn itself always goes: the app, its venv and Python packages (streamlink included, if the wizard put it there), and the `watch-smthn` command (`~/.local/bin` link, or the `PATH` entry on Windows). A git clone keeps its source; only its venv goes. Then pick what else to remove, check the list of exactly what that means, and confirm:
 
-- **watch-smthn**: the app, its venv and Python packages, and the `watch-smthn` command (`~/.local/bin` link, or the `PATH` entry on Windows). A git clone keeps its source; only its venv goes.
 - **Settings & data**: your config (and its `.bak`), favorites and logs. Other files you keep in that folder stay.
-- **Players & tools watch-smthn installed**: only what the setup wizard installed, from its record. A player you installed yourself never shows up here.
+- **Video players** and **Other tools**: one row for each one the setup wizard installed, from its record. A player you installed yourself never shows up here.
 
-**All** ticks everything. On Windows the app can't delete itself while it runs, so the last step finishes in a new PowerShell window.
+**Everything below** ticks them all. On Windows the app can't delete itself while it runs, so the last step finishes in a new PowerShell window.
 
 **One clone, both tabs.** Because the two platforms keep separate venvs, an Ubuntu tab and a PowerShell tab of the same clone in one Windows Terminal window can both run `watch-smthn` without touching each other: each installer only ever manages its own directory. If the clone was installed before that split, run each script once to migrate. `.\install.ps1` moves your `PATH` entry from `.venv\Scripts` to `.venv-win\Scripts` and says so, while `./install.sh` reclaims `.venv` when it finds a Windows build in it and says so too.
 

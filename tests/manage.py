@@ -149,6 +149,11 @@ portable.parent.mkdir(parents=True)
 portable.write_text("")
 with patched(launchers.shutil, "which", lambda name: None), \
         patched(launchers, "_known_install_roots", lambda: [SANDBOX_HOME / "lad"]):
+    winget_mpv = SANDBOX_HOME / "lad" / "MPV Player" / "mpv.exe"
+    winget_mpv.parent.mkdir(parents=True)
+    winget_mpv.write_text("")
+    check("winget's mpv in Program Files\\MPV Player is found",
+          launchers.resolve_executable("mpv") == str(winget_mpv), str(launchers.resolve_executable("mpv")))
     check("a per-user portable VLC from winget is found",
           launchers.resolve_executable("vlc") == str(portable), str(launchers.resolve_executable("vlc")))
 reset_home()
@@ -352,59 +357,73 @@ async def wizards():
     dep = deps.DEPS_BY_KEY
     none_found = [(dep["mpv"], None), (dep["vlc"], None), (dep["streamlink"], None)]
     app = SetupApp(none_found, ["winget", "choco"])
-    async with app.run_test(size=(100, 34)) as pilot:
+    async with app.run_test(size=(100, 44)) as pilot:
         await pilot.pause(0.2)
-        check("with no player at all, mpv starts ticked",
-              app.query_one("#deps").selected == ["mpv"], str(app.query_one("#deps").selected))
+        check("with no player at all, mpv starts ticked", app.selected() == ["mpv"], str(app.selected()))
+        check("each option says what it is, in its section",
+              "small, fast video player" in str(app.query_one("#about-mpv").render())
+              and "Twitch" in str(app.query_one("#about-streamlink").render())
+              and [str(l.render()) for l in app.query(".section")] == ["Video players", "Other tools"])
+        check("keyboard starts on the first option", app.focused and app.focused.id == "dep-mpv")
+        await pilot.press("tab", "space")
+        await pilot.pause(0.1)
+        check("tab and space tick the next one", app.selected() == ["mpv", "vlc"], str(app.selected()))
         await pilot.click("#install")
         await pilot.pause(0.2)
     check("install returns the manager and the ticks",
-          app.return_value == SetupChoice("winget", ["mpv"]), str(app.return_value))
+          app.return_value == SetupChoice("winget", ["mpv", "vlc"]), str(app.return_value))
 
     app = SetupApp([(dep["mpv"], "/usr/bin/mpv"), (dep["vlc"], None)], ["winget", "choco"])
-    async with app.run_test(size=(100, 34)) as pilot:
+    async with app.run_test(size=(100, 44)) as pilot:
         await pilot.pause(0.2)
-        check("with a player found, nothing starts ticked", app.query_one("#deps").selected == [])
+        check("with a player found, nothing starts ticked", app.selected() == [])
+        check("what's already there is named under its section, not offered",
+              "Already installed: mpv" in str(app.query_one("#note-players").render())
+              and not app.query("#dep-mpv"))
         notes = []
         app.notify = lambda msg, **kw: notes.append(msg)
         await pilot.click("#install")
         await pilot.pause(0.2)
         check("install with nothing ticked asks for a tick", notes and app.is_running, str(notes))
-        await pilot.click("#manager-choco")
-        await pilot.pause(0.2)
-        check("picking Chocolatey switches the manager", app.manager == "choco", str(app.manager))
+        with patched(deps, "is_admin", lambda: False):
+            await pilot.click("#manager-choco")
+            await pilot.pause(0.2)
+            check("picking Chocolatey switches the manager and marks the admin prompt",
+                  app.manager == "choco" and "asks for admin" in str(app.query_one("#dep-vlc").label),
+                  f"{app.manager} {app.query_one('#dep-vlc').label}")
         await pilot.click("#skip")
         await pilot.pause(0.2)
     check("skip returns nothing", app.return_value is None)
 
     app = SetupApp([(dep["mpv"], "/usr/bin/mpv")], [])
-    async with app.run_test(size=(100, 34)) as pilot:
+    async with app.run_test(size=(100, 44)) as pilot:
         await pilot.pause(0.2)
-        check("nothing missing says so",
-              "already here" in str(app.query_one("#unavailable").render()))
         await pilot.click("#install")
         await pilot.pause(0.2)
-    check("and installs nothing", app.return_value is None)
+    check("nothing missing installs nothing", app.return_value is None)
 
-    installed = [mpv, sl]
+    wl = Installed("wslu", "apt", "wslu")
+    installed = [mpv, sl, wl]
     app = UninstallApp("the app in ~/x and its command", "config", installed, lambda c: ["line"])
-    async with app.run_test(size=(100, 30)) as pilot:
+    async with app.run_test(size=(100, 44)) as pilot:
         await pilot.pause(0.2)
-        parts = app.query_one("#parts")
-        check("the app option starts ticked", parts.selected == ["app"], str(parts.selected))
-        parts.highlighted = 0
+        check("there's no option for watch-smthn itself; it always goes",
+              not app.query("#rm-app") and "This removes watch-smthn" in str(app.query(".intro").first().render()))
+        check("players and tools are listed one by one, streamlink rides with the app",
+              [b.id for b in app._parts()] == ["rm-settings", "rm-pkg-0", "rm-pkg-2"]
+              and any("goes with it" in str(n.render()) for n in app.query(".section-note")),
+              str([b.id for b in app._parts()]))
+        check("nothing extra starts ticked", app.choice() == UninstallChoice(app=True, packages=[sl]),
+              str(app.choice()))
         await pilot.press("space")
         await pilot.pause(0.1)
-        check("All ticks everything", sorted(parts.selected) == ["all", "app", "packages", "settings"],
-              str(parts.selected))
-        parts.highlighted = 2
-        await pilot.press("space")
+        check("Everything below ticks every row", all(b.value for b in app._parts()))
+        app.query_one("#rm-pkg-0").value = False
         await pilot.pause(0.1)
-        check("unticking one unticks All", sorted(parts.selected) == ["app", "packages"], str(parts.selected))
-        parts.highlighted = 2
-        await pilot.press("space")
+        check("unticking one row unticks Everything", not app.query_one("#all").value)
+        app.query_one("#rm-pkg-0").value = True
         await pilot.pause(0.1)
-        check("ticking the last one ticks All again", "all" in parts.selected, str(parts.selected))
+        check("ticking the last one ticks Everything again", app.query_one("#all").value)
         await pilot.click("#continue")
         await pilot.pause(0.2)
         await pilot.click("#back")
@@ -418,14 +437,12 @@ async def wizards():
           app.return_value == UninstallChoice(app=True, settings=True, packages=installed),
           str(app.return_value))
 
-    app = UninstallApp(None, "config", [], lambda c: [])
-    async with app.run_test(size=(100, 30)) as pilot:
+    app = UninstallApp(None, "config", [sl], lambda c: [])
+    async with app.run_test(size=(100, 44)) as pilot:
         await pilot.pause(0.2)
-        parts = app.query_one("#parts")
-        disabled = [parts.get_option_at_index(i).value for i in range(parts.option_count)
-                    if parts.get_option_at_index(i).disabled]
-        check("a pip install and an empty record grey out their options",
-              disabled == ["app", "packages"] and parts.selected == [], f"{disabled} {parts.selected}")
+        check("a pip install says how to remove it, and offers its pip streamlink",
+              "pip uninstall watch-smthn" in str(app.query(".intro").first().render())
+              and [b.id for b in app._parts()] == ["rm-settings", "rm-pkg-0"])
         notes = []
         app.notify = lambda msg, **kw: notes.append(msg)
         await pilot.click("#continue")

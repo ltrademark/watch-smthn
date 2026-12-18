@@ -29,7 +29,8 @@ def _is_windows() -> bool:
 _KNOWN_INSTALL_PATHS: dict[str, tuple[str, ...]] = {
     "vlc": ("VideoLAN/VLC/vlc.exe", "Programs/VideoLAN/VLC/vlc.exe",
             "Microsoft/WinGet/Links/vlc.exe"),
-    "mpv": ("mpv/mpv.exe", "Programs/mpv/mpv.exe"),
+    # "MPV Player" is where winget's mpv (shinchiro.mpv) installs.
+    "mpv": ("mpv/mpv.exe", "Programs/mpv/mpv.exe", "MPV Player/mpv.exe"),
     "streamlink": ("Streamlink/bin/streamlink.exe",),
     # winget's portable packages (Gyan.FFmpeg) link their tools here.
     "ffplay": ("Microsoft/WinGet/Links/ffplay.exe",),

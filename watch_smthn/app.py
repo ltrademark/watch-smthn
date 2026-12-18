@@ -15,6 +15,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.events import Resize
+from textual.timer import Timer
 from textual.widgets import (Button, DataTable, Footer, Header, Input, Label,
                              ListItem, ListView, Static)
 from textual.worker import get_current_worker
@@ -37,8 +38,8 @@ from .players import (DEFAULT_PLAYERS, build_streamlink_command,
                       find_available_players, launch_player)
 from .screens import AddSourceScreen, PlayerSelectScreen
 from .theme import THEME_NAME, WATCH_SMTHN_THEME
-from .updater import UpdateInfo, check_for_update
-from .widgets import (PlayableDataTable, UpdateFlag, UpdateToast, edge_bottom,
+from .updater import UpdateInfo, check_for_update, check_now
+from .widgets import (ClickableText, PlayableDataTable, UpdateToast, edge_bottom,
                       edge_divider, edge_top)
 
 SETTLE_SECONDS = 1.5
@@ -46,6 +47,12 @@ REAP_SECONDS = 5.0
 # What run() returns when the user picked "Reload to apply update"; main()
 # then installs the release and starts the app again.
 EXIT_UPDATE = "update"
+# Beside the version: click to check for updates now. A plain arrow rather
+# than the emoji, which is double width and patchy in Windows terminals.
+REFRESH_ICON = "↻"
+# Frames of the spinner shown while that check runs.
+SPINNER = ("⣷", "⣯", "⣟", "⡿", "⢿", "⣻", "⣽", "⣾")
+SPINNER_SECONDS = 0.08
 # The picker's entry for "play this streamer row through streamlink".
 STREAMLINK_CHOICE = Player(name="streamlink", player_type=PlayerType.CUSTOM)
 
@@ -90,6 +97,8 @@ class WatchSmthnApp(App):
         self._load_generation = 0
         self._children: list[Any] = []
         self.update_info: Optional[UpdateInfo] = None
+        self._spinner: Optional[Timer] = None
+        self._spinner_frame = 0
 
     # -- layout -------------------------------------------------------------
 
@@ -118,7 +127,8 @@ class WatchSmthnApp(App):
             yield Footer()
             with Horizontal(id="status-row"):
                 yield Label(id="status-bar")
-                yield UpdateFlag("✓ Update available", id="update-flag")
+                yield ClickableText("✓ Update available", id="update-flag")
+                yield ClickableText(REFRESH_ICON, id="update-refresh")
                 yield Label(f"v{__version__}", id="version-badge")
         yield UpdateToast(id="update-toast")
 
@@ -130,6 +140,8 @@ class WatchSmthnApp(App):
         self.query_one("#channel-table", DataTable).focus()
         self.set_interval(REAP_SECONDS, self._reap_children)
         self.call_after_refresh(self._update_sidebar_geometry)
+        self.query_one("#update-refresh").tooltip = "Check for updates"
+        self.query_one("#update-flag").tooltip = "Show the update"
         if update_check_enabled(self.config):
             self._check_for_update()
 
@@ -647,10 +659,10 @@ class WatchSmthnApp(App):
         if info is None:
             return
         can_apply = info.kind == "archive"
-        message = f"watch-smthn {info.latest} is out (you have v{info.current})."
+        message = f"watch-smthn {info.latest} is out."
         if not can_apply:
             message += f" To update, {info.hint}."
-        self.query_one("#update-flag").display = False
+        self._show_update_marks(flag=False)
         self.query_one("#update-toast", UpdateToast).show(message, can_apply)
         self.call_after_refresh(self._place_update_toast)
 
@@ -669,11 +681,56 @@ class WatchSmthnApp(App):
         y = max(0, size.height - bar.outer_size.height - toast.outer_size.height - 1)
         toast.styles.offset = (x, y)
 
-    def on_update_toast_dismissed(self, event: UpdateToast.Dismissed) -> None:
-        self.query_one("#update-flag").display = self.update_info is not None
+    def _show_update_marks(self, flag: bool) -> None:
+        """Beside the version: the refresh arrow, or the green flag once an
+        update is known and its notice is closed, or neither while it's open."""
+        self.query_one("#update-flag").display = flag
+        self.query_one("#update-refresh").display = self.update_info is None
 
-    def on_update_flag_pressed(self, event: UpdateFlag.Pressed) -> None:
+    def on_update_toast_dismissed(self, event: UpdateToast.Dismissed) -> None:
+        self._show_update_marks(flag=self.update_info is not None)
+
+    @on(ClickableText.Pressed, "#update-flag")
+    def _flag_pressed(self) -> None:
         self.action_show_update()
+
+    @on(ClickableText.Pressed, "#update-refresh")
+    def _refresh_pressed(self) -> None:
+        refresh = self.query_one("#update-refresh", ClickableText)
+        if refresh.has_class("-checking"):
+            return
+        refresh.add_class("-checking")
+        self._spinner_frame = 0
+        self._spin()
+        self._spinner = self.set_interval(SPINNER_SECONDS, self._spin)
+        self._check_now()
+
+    def _spin(self) -> None:
+        frame = SPINNER[self._spinner_frame % len(SPINNER)]
+        self._spinner_frame += 1
+        self.query_one("#update-refresh", ClickableText).update(
+            f"Checking for updates {frame}")
+
+    @work(thread=True, exclusive=True, group="update-check")
+    def _check_now(self) -> None:
+        """The refresh arrow: ask GitHub now, skipping the 6 hour cache."""
+        reached, info = check_now()
+        self.call_from_thread(self._check_now_done, reached, info)
+
+    def _check_now_done(self, reached: bool, info: Optional[UpdateInfo]) -> None:
+        if self._spinner is not None:
+            self._spinner.stop()
+            self._spinner = None
+        refresh = self.query_one("#update-refresh", ClickableText)
+        refresh.remove_class("-checking")
+        refresh.update(REFRESH_ICON)
+        if info:
+            self._update_found(info)
+        elif reached:
+            self.notify(f"watch-smthn v{__version__} is the latest version")
+        else:
+            self.notify("Couldn't reach GitHub to check for updates",
+                        severity="warning")
 
     def on_update_toast_apply(self, event: UpdateToast.Apply) -> None:
         dbg(f"update: reload requested for {getattr(self.update_info, 'latest', None)}")

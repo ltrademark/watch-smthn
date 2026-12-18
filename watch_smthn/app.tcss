@@ -154,6 +154,19 @@ Screen {
 #update-flag:hover {
     text-style: underline;
 }
+#update-refresh {
+    width: auto;
+    height: 1;
+    margin-left: 2;
+    color: $text-muted;
+}
+#update-refresh:hover {
+    color: $primary;
+}
+#update-refresh.-checking {
+    color: $text-muted;
+    text-style: italic;
+}
 #update-toast {
     display: none;
     position: absolute;

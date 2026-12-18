@@ -1560,8 +1560,52 @@ async def session_main():
         print("\n[Z] update notice with a reload button")
         from watch_smthn.updater import UpdateInfo
         toast, flag = app.query_one("#update-toast"), app.query_one("#update-flag")
-        check("Z no notice or flag before an update is found",
-              not toast.display and not flag.display)
+        refresh = app.query_one("#update-refresh")
+        check("Z no notice or flag before an update is found, just the refresh arrow",
+              not toast.display and not flag.display and refresh.display
+              and refresh.region.right <= app.query_one("#version-badge").region.x,
+              f"refresh={refresh.display} {refresh.region}")
+
+        async def click_refresh(result):
+            notes.clear()
+            with patched(appmod, "check_now", lambda: result), patched(app, "notify", capture):
+                await pilot.click("#update-refresh")
+                for _ in range(20):
+                    await pilot.pause(0.1)
+                    if notes or toast.display:
+                        break
+
+        import time as _time
+        with patched(appmod, "check_now", lambda: (_time.sleep(0.6), (True, None))[1]), \
+                patched(app, "notify", capture):
+            await pilot.click("#update-refresh")
+            frames = []
+            for _ in range(5):
+                await pilot.pause(0.1)
+                frames.append(str(refresh.render()))
+            await pilot.pause(0.8)
+        check("Z the refresh spins while it checks, then goes back to the arrow",
+              all(f.startswith("Checking for updates ") and f[-1] in appmod.SPINNER for f in frames)
+              and len(set(frames)) > 1 and str(refresh.render()) == appmod.REFRESH_ICON
+              and app._spinner is None, f"{frames} -> {refresh.render()!s}")
+
+        await click_refresh((True, None))
+        check("Z refresh on the latest version says so",
+              any("is the latest version" in n for n in notes) and not toast.display
+              and str(refresh.render()) == appmod.REFRESH_ICON, str(notes))
+        await click_refresh((False, None))
+        check("Z refresh that can't reach GitHub says so",
+              any("Couldn't reach GitHub" in n for n in notes) and not toast.display, str(notes))
+        await click_refresh((True, UpdateInfo(current="0.2.2", latest="v9.9.9", kind="archive")))
+        check("Z refresh that finds an update opens the notice and hides the arrow",
+              toast.display and not refresh.display, f"toast={toast.display} refresh={refresh.display}")
+        check("Z the notice names the new version without repeating the current one",
+              str(app.query_one("#update-toast-message").render()) == "watch-smthn v9.9.9 is out.",
+              str(app.query_one("#update-toast-message").render()))
+        await pilot.click("#update-toast-close")
+        await pilot.pause(0.2)
+        app.update_info = None
+        app._show_update_marks(flag=False)
         app._update_found(UpdateInfo(current="0.2.2", latest="v9.9.9", kind="archive"))
         await pilot.pause(0.2)
         apply_btn = app.query_one("#update-toast-apply")

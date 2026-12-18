@@ -203,6 +203,16 @@ with tempfile.TemporaryDirectory() as td:
         info = updater.check_for_update(now=3e6, fetch=fetch_newer)
         check("corrupt cache tolerated", info is not None)
 
+        # check_now: the refresh arrow, no cache and no opt-out
+        n = len(calls)
+        with env_var(updater.OPT_OUT_ENV, "1"):
+            reached, info = updater.check_now(fetch=fetch_newer, now=4e6)
+        check("check_now skips cache and opt-out",
+              reached and info is not None and info.latest == NEWER and len(calls) == n + 1)
+        check("check_now refreshes the cache", json.loads(cache.read_text())["latest"] == NEWER)
+        check("check_now up to date", updater.check_now(fetch=lambda: SAME, now=4e6) == (True, None))
+        check("check_now unreachable", updater.check_now(fetch=lambda: None, now=4e6) == (False, None))
+
     with patched(updater, "CACHE_FILE", tmp / "file" / "sub" / "c.json"):
         (tmp / "file").write_text("i am a file, not a dir")
         info = updater.check_for_update(now=1.0, fetch=lambda: NEWER)

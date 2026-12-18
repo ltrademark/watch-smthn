@@ -157,6 +157,23 @@ def check_for_update(
     return UpdateInfo(current=__version__, latest=latest, kind=install_kind(install_root()))
 
 
+def check_now(fetch: Callable[[], str | None] = fetch_latest_tag,
+              now: float | None = None) -> tuple[bool, UpdateInfo | None]:
+    """Ask GitHub right away, for the refresh button: no cache, no opt-out.
+
+    Returns whether GitHub answered, and the update if there is one, so the
+    caller can tell "you're up to date" apart from "couldn't check".
+    """
+    latest = fetch()
+    _write_cache(latest, time.time() if now is None else now)
+    dbg(f"update check (manual): latest {latest!r}")
+    if latest is None:
+        return False, None
+    if not _newer_than_current(latest):
+        return True, None
+    return True, UpdateInfo(current=__version__, latest=latest, kind=install_kind(install_root()))
+
+
 def archive_url(tag: str, *, windows: bool) -> str:
     ext = "zip" if windows else "tar.gz"
     return f"https://github.com/{REPO}/archive/refs/tags/{tag}.{ext}"

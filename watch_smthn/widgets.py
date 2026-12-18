@@ -80,15 +80,21 @@ class UpdateToast(Vertical):
             self.post_message(self.Dismissed())
 
 
-class UpdateFlag(Static):
-    """The green "update available" mark beside the version; click to reopen."""
+class ClickableText(Static):
+    """A bit of status-bar text that does something when clicked."""
 
     class Pressed(Message):
-        pass
+        def __init__(self, text: "ClickableText") -> None:
+            super().__init__()
+            self.text = text
+
+        @property
+        def control(self) -> "ClickableText":
+            return self.text
 
     def on_click(self, event: Click) -> None:
         event.stop()
-        self.post_message(self.Pressed())
+        self.post_message(self.Pressed(self))
 
 
 

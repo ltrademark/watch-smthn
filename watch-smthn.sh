@@ -104,6 +104,6 @@ if [ ! -e "$target/.git" ]; then
 fi
 
 # The outer bash may still be reading this script from the pipe, so the
-# installer gets /dev/null for stdin instead of stealing the rest of it.
-# install.sh never prompts anyway.
+# installer gets /dev/null for stdin instead of stealing the rest of it. Its
+# setup wizard reads the keyboard from /dev/tty instead.
 bash "$target/install.sh" </dev/null

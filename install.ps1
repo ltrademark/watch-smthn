@@ -129,6 +129,18 @@ $shadow = @($systemPath -split ';' | Where-Object { $_ } |
     Where-Object { $_ -ne $venvScripts -and (Test-Path (Join-Path $_ 'watch-smthn.exe')) }) |
     Select-Object -First 1
 
+# The setup wizard, for picking players to install: only in an interactive
+# console, never in CI, during watch-smthn --update (it sets
+# WATCH_SMTHN_NO_SETUP) or when that is set by hand.
+if (-not $env:WATCH_SMTHN_NO_SETUP -and -not $env:CI -and
+        -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
+    & ".\.venv-win\Scripts\python.exe" -m watch_smthn --setup
+    # Players it installed may have added PATH entries; pick them up for the
+    # report below, keeping this install first.
+    $fresh = [Environment]::GetEnvironmentVariable("Path", "Machine") + ';' + [Environment]::GetEnvironmentVariable("Path", "User")
+    $env:Path = (@($venvScripts) + @($fresh -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $venvScripts })) -join ';'
+}
+
 $report = (& ".\.venv-win\Scripts\python.exe" -m watch_smthn --doctor 2>&1 | Out-String)
 $doctorStatus = $LASTEXITCODE
 Write-Host $report

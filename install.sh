@@ -82,6 +82,15 @@ if [ "$(command -v watch-smthn || true)" != "$ours" ]; then
     fi
 fi
 
+# The setup wizard, for picking players to install: only in a real terminal,
+# never in CI, during watch-smthn --update (it sets WATCH_SMTHN_NO_SETUP) or
+# when that is set by hand. It reads the keyboard from /dev/tty, because stdin
+# is /dev/null under the one-liner.
+if [ -z "${WATCH_SMTHN_NO_SETUP:-}" ] && [ -z "${CI:-}" ] && [ -t 1 ] \
+        && { : </dev/tty; } 2>/dev/null; then
+    ./.venv/bin/python -m watch_smthn --setup </dev/tty || true
+fi
+
 set +e
 report="$(./.venv/bin/python -m watch_smthn --doctor 2>&1)"
 doctor_status=$?

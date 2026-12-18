@@ -19,6 +19,7 @@ from textual.widgets import (Button, DataTable, Footer, Header, Input, Label,
                              ListItem, ListView, Static)
 from textual.worker import get_current_worker
 
+from . import __version__
 from . import catalog
 from .catalog import ALL, FAVORITES, HEADER_NAMES
 from .config import (BUNDLED_CONFIG, ConfigError, default_config_path,
@@ -110,7 +111,9 @@ class WatchSmthnApp(App):
                 yield PlayableDataTable(id="channel-table")
         with Vertical(id="bottom-bar"):
             yield Footer()
-            yield Label(id="status-bar")
+            with Horizontal(id="status-row"):
+                yield Label(id="status-bar")
+                yield Label(f"v{__version__}", id="version-badge")
 
     def on_mount(self) -> None:
         self.register_theme(WATCH_SMTHN_THEME)

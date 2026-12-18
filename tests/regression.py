@@ -41,7 +41,7 @@ from watch_smthn.models import EntryMeta
 from watch_smthn.m3u_parser import (
     _stream_playlist, _apply_overrides, parse_m3u_content, _is_hls,
 )
-from textual.widgets import ListView, ListItem, DataTable
+from textual.widgets import ListView, ListItem, DataTable, Label
 
 RESULTS = []
 
@@ -1514,6 +1514,15 @@ async def session_main():
         check("W a streamlink row plays even with no player installed",
               launched and launched[0][1].startswith("https://www.twitch.tv/"),
               str(launched))
+
+        from watch_smthn import __version__
+        badge = app.query_one("#version-badge", Label)
+        status = app.query_one("#status-bar", Label)
+        check("W the version badge shows the running version, right of the channel count",
+              str(badge.render()) == f"v{__version__}"
+              and badge.region.x > status.region.x
+              and badge.region.right <= app.query_one("#status-row").region.right,
+              f"{badge.render()!s} badge={badge.region} status={status.region}")
 
         print("\n[Y] open in browser only for streamer rows")
         from watch_smthn.models import Player, PlayerType

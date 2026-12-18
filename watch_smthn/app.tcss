@@ -122,14 +122,23 @@ Screen {
     width: 100%;
     height: 1;
 }
-#status-bar {
+#status-row {
     width: 100%;
     height: 3;
     padding: 0 1;
     background: #0a0a0a;
-    color: $text-muted;
     border: round $primary;
-    content-align: left middle;
+}
+#status-bar {
+    width: 1fr;
+    height: 1;
+    color: $text-muted;
     text-wrap: nowrap;
     text-overflow: ellipsis;
+}
+#version-badge {
+    width: auto;
+    height: 1;
+    margin-left: 2;
+    color: $text-muted;
 }

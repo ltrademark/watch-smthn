@@ -453,7 +453,42 @@ async def wizards():
     check("cancel returns nothing", app.return_value is None)
 
 
+async def small_windows():
+    """A short window used to push the wizards' buttons below the bottom edge."""
+    def clickable(screen, ids):
+        hits = []
+        for wid in ids:
+            w = screen.query_one(f"#{wid}")
+            try:
+                hit = screen.get_widget_at(w.region.x + 1, w.region.y + 1)[0]
+            except Exception:
+                hit = None
+            hits.append(hit is w)
+        return all(hits)
+
+    every = [(d, None) for d in deps.DEPS]
+    many = [Installed(k, "winget", k) for k in ("mpv", "vlc", "ffplay")] + [Installed("wslu", "apt", "wslu")]
+    long_lines = [f"C:/some/long/path/{i}" for i in range(12)]
+    for height in (12, 20):
+        app = SetupApp(every, ["winget", "choco"])
+        async with app.run_test(size=(80, height)) as pilot:
+            await pilot.pause(0.4)
+            check(f"setup at {height} rows keeps Skip and Install on screen",
+                  clickable(app.screen, ["skip", "install"]) and app.query_one("#wizard-body").max_scroll_y > 0)
+        app = UninstallApp("the app in ~/x and its command", "config", many, lambda c: long_lines)
+        async with app.run_test(size=(80, height)) as pilot:
+            await pilot.pause(0.4)
+            check(f"uninstall at {height} rows keeps Cancel and Continue on screen",
+                  clickable(app.screen, ["cancel", "continue"]))
+            app.query_one("#continue").press()
+            await pilot.pause(0.4)
+            check(f"confirm at {height} rows keeps Back and Remove on screen, list scrolls",
+                  clickable(app.screen, ["back", "remove"])
+                  and app.screen.query_one("#wizard-body").max_scroll_y > 0)
+
+
 asyncio.run(wizards())
+asyncio.run(small_windows())
 
 if FAILURES:
     print(f"\n{len(FAILURES)} failed: {', '.join(FAILURES)}")

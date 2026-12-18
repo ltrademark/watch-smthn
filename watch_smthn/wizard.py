@@ -13,7 +13,8 @@ from typing import Optional
 from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.screen import Screen
 from textual.widgets import Button, Checkbox, Label, RadioButton, RadioSet, Static
 
@@ -58,6 +59,9 @@ RadioSet {
     height: auto;
     layout: horizontal;
     margin-bottom: 1;
+}
+#wizard-body {
+    height: auto;
 }
 #buttons {
     height: auto;
@@ -112,6 +116,20 @@ Checkbox:focus > .toggle--label {
 """
 
 
+def _fit_wizard(screen) -> None:
+    """Cap the scrolling part at the room the window leaves, so the buttons
+    under it never end up below the bottom edge."""
+    try:
+        box = screen.query_one("#wizard")
+        body = screen.query_one("#wizard-body")
+        buttons = screen.query_one("#buttons")
+    except NoMatches:
+        return
+    room = (screen.size.height - box.styles.gutter.height
+            - buttons.outer_size.height - buttons.styles.margin.height)
+    body.styles.max_height = max(1, room)
+
+
 class _WizardApp(App):
     CSS = WIZARD_CSS
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
@@ -119,6 +137,10 @@ class _WizardApp(App):
     def on_mount(self) -> None:
         self.register_theme(WATCH_SMTHN_THEME)
         self.theme = THEME_NAME
+        self.call_after_refresh(lambda: _fit_wizard(self.screen))
+
+    def on_resize(self) -> None:
+        self.call_after_refresh(lambda: _fit_wizard(self.screen))
 
     def action_cancel(self) -> None:
         self.exit(None)
@@ -183,24 +205,27 @@ class SetupApp(_WizardApp):
 
     def compose(self) -> ComposeResult:
         no_player = not any(where for dep, where in self.statuses if dep.key in PLAYER_KEYS)
-        with VerticalScroll(id="wizard"):
-            yield Static("Tick what you'd like installed, then press [b]Install selected[/b]. "
-                         "You can come back to this any time with [b]watch-smthn --setup[/b].",
-                         classes="intro")
-            if len(self.managers) > 1:
-                yield Label("Install with", classes="lead")
-                with RadioSet(id="manager"):
-                    for i, manager in enumerate(self.managers):
-                        yield RadioButton(MANAGER_NAMES.get(manager, manager), value=i == 0,
-                                          id=f"manager-{manager}")
-            for section, title in self._sections():
-                yield Label(title, classes="section")
-                for dep in self._missing():
-                    if dep.section == section:
-                        box = Checkbox(self._label(dep), no_player and dep.key == "mpv",
-                                       id=f"dep-{dep.key}", classes="dep")
-                        yield from _row(box, dep.about, dep.key)
-                yield Static("", id=f"note-{section}", classes="section-note")
+        with Vertical(id="wizard"):
+            # The content scrolls when the window is short; the buttons below
+            # it stay on screen.
+            with VerticalScroll(id="wizard-body"):
+                yield Static("Tick what you'd like installed, then press [b]Install selected[/b]. "
+                             "You can come back to this any time with [b]watch-smthn --setup[/b].",
+                             classes="intro")
+                if len(self.managers) > 1:
+                    yield Label("Install with", classes="lead")
+                    with RadioSet(id="manager"):
+                        for i, manager in enumerate(self.managers):
+                            yield RadioButton(MANAGER_NAMES.get(manager, manager), value=i == 0,
+                                              id=f"manager-{manager}")
+                for section, title in self._sections():
+                    yield Label(title, classes="section")
+                    for dep in self._missing():
+                        if dep.section == section:
+                            box = Checkbox(self._label(dep), no_player and dep.key == "mpv",
+                                           id=f"dep-{dep.key}", classes="dep")
+                            yield from _row(box, dep.about, dep.key)
+                    yield Static("", id=f"note-{section}", classes="section-note")
             with Horizontal(id="buttons"):
                 yield Button("Skip", id="skip")
                 yield Button("Install selected", id="install", variant="primary")
@@ -270,13 +295,16 @@ class _ConfirmScreen(Screen):
         self.lines = lines
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(id="wizard"):
-            yield Static("This removes:", classes="lead")
-            for line in self.lines:
-                with Horizontal(classes="item"):
-                    yield Static("•", classes="bullet")
-                    yield Static(line, classes="item-text")
-            yield Static("This can't be undone.", classes="danger")
+        with Vertical(id="wizard"):
+            # The content scrolls when the window is short; the buttons below
+            # it stay on screen.
+            with VerticalScroll(id="wizard-body"):
+                yield Static("This removes:", classes="lead")
+                for line in self.lines:
+                    with Horizontal(classes="item"):
+                        yield Static("•", classes="bullet")
+                        yield Static(line, classes="item-text")
+                yield Static("This can't be undone.", classes="danger")
             with Horizontal(id="buttons"):
                 yield Button("Back", id="back")
                 yield Button("Remove", id="remove", variant="error")
@@ -284,6 +312,10 @@ class _ConfirmScreen(Screen):
     def on_mount(self) -> None:
         self.query_one("#wizard").border_title = "Uninstall watch-smthn"
         self.query_one("#back").focus()
+        self.call_after_refresh(lambda: _fit_wizard(self))
+
+    def on_resize(self) -> None:
+        self.call_after_refresh(lambda: _fit_wizard(self))
 
     def action_back(self) -> None:
         self.dismiss(False)
@@ -341,30 +373,33 @@ class UninstallApp(_WizardApp):
         return ""
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(id="wizard"):
-            if self.app_note:
-                yield Static(f"This removes watch-smthn: {self.app_note}.", classes="intro")
-            else:
-                yield Static("watch-smthn was installed with pip, so remove it with "
-                             "[b]pip uninstall watch-smthn[/b]. You can still remove "
-                             "the items below.", classes="intro")
-            yield Static("Also remove (players you installed yourself are never listed):",
-                         classes="lead")
-            yield Checkbox("Everything below", id="all")
-            yield Label("Settings & data", classes="section")
-            yield from _row(Checkbox("[b]Your settings[/b]", id="rm-settings", classes="part"),
-                            self.settings_note, "settings")
-            for section, title in SECTIONS:
-                yield Label(title, classes="section")
-                for i, entry in self._entries(section):
-                    dep = DEPS_BY_KEY.get(entry.key)
-                    how = MANAGER_NAMES.get(entry.manager, entry.manager)
-                    box = Checkbox(f"[b]{dep.name if dep else entry.key}[/b]",
-                                   id=f"rm-pkg-{i}", classes="part")
-                    yield from _row(box, f"installed by watch-smthn with {how}", f"pkg-{i}")
-                note = self._note(section)
-                if note:
-                    yield Static(note, classes="section-note")
+        with Vertical(id="wizard"):
+            # The content scrolls when the window is short; the buttons below
+            # it stay on screen.
+            with VerticalScroll(id="wizard-body"):
+                if self.app_note:
+                    yield Static(f"This removes watch-smthn: {self.app_note}.", classes="intro")
+                else:
+                    yield Static("watch-smthn was installed with pip, so remove it with "
+                                 "[b]pip uninstall watch-smthn[/b]. You can still remove "
+                                 "the items below.", classes="intro")
+                yield Static("Also remove (players you installed yourself are never listed):",
+                             classes="lead")
+                yield Checkbox("Everything below", id="all")
+                yield Label("Settings & data", classes="section")
+                yield from _row(Checkbox("[b]Your settings[/b]", id="rm-settings", classes="part"),
+                                self.settings_note, "settings")
+                for section, title in SECTIONS:
+                    yield Label(title, classes="section")
+                    for i, entry in self._entries(section):
+                        dep = DEPS_BY_KEY.get(entry.key)
+                        how = MANAGER_NAMES.get(entry.manager, entry.manager)
+                        box = Checkbox(f"[b]{dep.name if dep else entry.key}[/b]",
+                                       id=f"rm-pkg-{i}", classes="part")
+                        yield from _row(box, f"installed by watch-smthn with {how}", f"pkg-{i}")
+                    note = self._note(section)
+                    if note:
+                        yield Static(note, classes="section-note")
             with Horizontal(id="buttons"):
                 yield Button("Cancel", id="cancel")
                 yield Button("Continue", id="continue", variant="primary")

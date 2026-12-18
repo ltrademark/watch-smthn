@@ -166,10 +166,11 @@ with tempfile.TemporaryDirectory() as td:
         info = updater.check_for_update(now=1000.0 + 3600, fetch=fetch_newer)
         check("fresh cache skips network", len(calls) == 1 and info is not None and info.latest == NEWER)
 
-        info = updater.check_for_update(now=1000.0 + 25 * 3600, fetch=fetch_newer)
+        info = updater.check_for_update(now=1000.0 + updater.CACHE_TTL + 1, fetch=fetch_newer)
         check("stale cache refetches", len(calls) == 2)
+        check("cache lasts 6 hours", updater.CACHE_TTL == 6 * 3600)
 
-        info = updater.check_for_update(now=1000.0 + 25 * 3600 + 5, force=True, fetch=fetch_newer)
+        info = updater.check_for_update(now=1000.0 + updater.CACHE_TTL + 5, force=True, fetch=fetch_newer)
         check("force bypasses cache", len(calls) == 3 and info is not None)
 
         def fetch_fail():
@@ -182,6 +183,9 @@ with tempfile.TemporaryDirectory() as td:
         check("failure returns None and caches backoff", info is None and saved == {"checked": 500000.0, "latest": None}, str(saved))
         updater.check_for_update(now=500000.0 + 60, fetch=fetch_fail)
         check("failure backs off", len(calls) == n + 1)
+        updater.check_for_update(now=500000.0 + updater.FAILURE_TTL + 1, fetch=fetch_fail)
+        check("failure retried after 15 minutes, not 6 hours",
+              len(calls) == n + 2 and updater.FAILURE_TTL == 15 * 60)
 
         info = updater.check_for_update(now=900000.0, fetch=lambda: SAME)
         check("same version -> None", info is None)

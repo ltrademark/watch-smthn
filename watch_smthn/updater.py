@@ -23,7 +23,11 @@ from .debug import dbg, dbg_error
 
 REPO = "ltrademark/watch-smthn"
 CACHE_FILE = Path.home() / ".config" / "watch-smthn" / "update-check.json"
-CACHE_TTL = 24 * 60 * 60
+# How long a launch trusts the last answer before asking GitHub again. A
+# failed check (offline, timeout, rate limit) is retried much sooner, so one
+# bad moment doesn't hide a release for hours.
+CACHE_TTL = 6 * 60 * 60
+FAILURE_TTL = 15 * 60
 OPT_OUT_ENV = "WATCH_SMTHN_NO_UPDATE_CHECK"
 
 SH_ONE_LINER = f"curl -fsSL https://raw.githubusercontent.com/{REPO}/master/watch-smthn.sh | bash"
@@ -138,12 +142,17 @@ def check_for_update(
         return None
     now = time.time() if now is None else now
     cache = None if force else _read_cache()
-    if cache is not None and 0 <= now - cache["checked"] < CACHE_TTL:
+    age = now - cache["checked"] if cache is not None else None
+    ttl = CACHE_TTL if cache is not None and cache.get("latest") else FAILURE_TTL
+    if age is not None and 0 <= age < ttl:
         latest = cache.get("latest")
+        dbg(f"update check: cached {latest!r} from {int(age)}s ago")
     else:
         latest = fetch()
         _write_cache(latest, now)
+        dbg(f"update check: asked GitHub, latest {latest!r}")
     if not _newer_than_current(latest):
+        dbg(f"update check: v{__version__} is current")
         return None
     return UpdateInfo(current=__version__, latest=latest, kind=install_kind(install_root()))
 

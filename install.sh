@@ -113,6 +113,11 @@ fi
 if printf '%s\n' "$report" | grep -q '^warning .*streamlink'; then
     say "  optional:       $installer streamlink    (only for custom streamlink sources)"
 fi
+shadow="$(printf '%s\n' "$report" | sed -n 's/^warning another watch-smthn comes first on PATH: //p')"
+if [ -n "$shadow" ]; then
+    say "  PATH:            $shadow runs instead of this install"
+    say "                   remove that copy, or put ~/.local/bin earlier on your PATH"
+fi
 if printf '%s\n' "$report" | grep -q '^warning .*launcher'; then
     case "${SHELL:-}" in
         */fish) say "  PATH:            fish_add_path ~/.local/bin    then open a new shell" ;;

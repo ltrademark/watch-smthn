@@ -48,17 +48,23 @@ def _describe_editor(config: dict) -> str:
     return f"{resolve_executable(head) or 'missing'} ({default})"
 
 
-def _launcher() -> tuple[Path, bool]:
-    """This install's own command, and whether this shell can find it.
+def _launcher() -> tuple[Path, Path | None]:
+    """This install's own command, and the one typing watch-smthn would run.
 
     The command is the one sitting next to the interpreter running the report,
-    so an older copy somewhere else on PATH does not count as reachable.
+    so an older copy somewhere else on PATH does not count as this one.
     """
     name = "watch-smthn.exe" if sys.platform == "win32" else "watch-smthn"
     ours = Path(sys.executable).parent / name
     found = resolve_executable("watch-smthn")
-    on_path = found is not None and Path(found).resolve() == ours.resolve()
-    return ours, on_path
+    return ours, Path(found) if found else None
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return False
 
 
 def run_doctor() -> int:
@@ -80,9 +86,15 @@ def run_doctor() -> int:
     lines.append(f"favorites {FAVORITES_FILE} "
                  f"{'present' if FAVORITES_FILE.exists() else 'missing'}")
 
-    launcher, on_path = _launcher()
-    lines.append(f"launcher {launcher} "
-                 f"{'(on PATH)' if on_path else '(not on PATH)'}")
+    launcher, runs = _launcher()
+    on_path = runs is not None and _same_file(runs, launcher)
+    shadowed = runs is not None and not on_path
+    if on_path:
+        lines.append(f"launcher {launcher} (on PATH)")
+    elif shadowed:
+        lines.append(f"launcher {launcher} (another copy comes first on PATH)")
+    else:
+        lines.append(f"launcher {launcher} (not on PATH)")
 
     players = DEFAULT_PLAYERS + get_custom_players(config)
     available = find_available_players(players, get_player_paths(config))
@@ -113,7 +125,7 @@ def run_doctor() -> int:
     warnings = []
     if not local:
         gaps.append("player")
-    if not on_path:
+    if runs is None:
         warnings.append("launcher")
     if not opener:
         warnings.append("opener")
@@ -123,6 +135,10 @@ def run_doctor() -> int:
         lines.append(f"missing {', '.join(gaps)}")
     if warnings:
         lines.append(f"warning {', '.join(warnings)} missing")
+    if shadowed:
+        # Typing watch-smthn starts that copy, not this one: an older install
+        # that never updates, which looks exactly like an update that failed.
+        lines.append(f"warning another watch-smthn comes first on PATH: {runs}")
     lines.append("status ok" if not gaps else "status not ok")
 
     print("\n".join(lines))

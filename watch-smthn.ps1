@@ -96,6 +96,14 @@ try {
     $ErrorActionPreference = $previousPreference
 }
 
+# install.ps1 ran in a child process, so its PATH change never reached this
+# window. Put the install first here too, so watch-smthn works right away
+# instead of finding nothing, or an older copy.
+$scripts = Join-Path $target '.venv-win\Scripts'
+if (Test-Path (Join-Path $scripts 'watch-smthn.exe')) {
+    $env:Path = (@($scripts) + @($env:Path -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $scripts })) -join ';'
+}
+
 # exit would close a shell that piped this script in, so only a real -File run
 # gets an exit code; an iex run reports failure by throwing instead.
 if ($PSCommandPath) { exit $code }

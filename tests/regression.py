@@ -1215,31 +1215,50 @@ def unit_launcher():
                 patched(L.shutil, "which", lambda name: found):
             return D._launcher()
 
-    ours, on_path = discover("/tmp/u-venv/bin/python", "linux",
-                             "/tmp/u-venv/bin/watch-smthn")
+    ours, found = discover("/tmp/u-venv/bin/python", "linux",
+                           "/tmp/u-venv/bin/watch-smthn")
     check("U the launcher sits beside the interpreter",
           str(ours) == str(Path("/tmp/u-venv/bin/watch-smthn")), str(ours))
-    check("U finding itself on PATH means reachable", bool(on_path), str(ours))
+    check("U the command PATH would run is reported", found == ours, str(found))
 
-    _, on_path = discover("/tmp/u-venv/bin/python", "linux",
-                          "/tmp/older/bin/watch-smthn")
-    check("U a different install on PATH is not this one",
-          not on_path, str(on_path))
-
-    _, on_path = discover("/tmp/u-venv/bin/python", "linux", None)
-    check("U nothing on PATH is reported as not reachable", not on_path,
-          str(on_path))
+    _, found = discover("/tmp/u-venv/bin/python", "linux", None)
+    check("U nothing on PATH is reported as nothing", found is None, str(found))
 
     ours, _ = discover("/c/app/.venv/Scripts/python.exe", "win32", None)
     check("U the Windows launcher ends in .exe",
           str(ours).endswith("watch-smthn.exe"), str(ours))
+
+    def doctor_with(found):
+        out = io.StringIO()
+        with patched(D, "load_config", lambda: {}), \
+                patched(D, "_config_path", lambda: (Path("/tmp/u-config.yaml"), False)), \
+                patched(D, "FAVORITES_FILE", Path("/tmp/u-favorites.json")), \
+                patched(D, "_launcher",
+                        lambda: (Path("/tmp/u-venv/bin/watch-smthn"), found)), \
+                patched(L.shutil, "which",
+                        lambda name: "/opt/mpv/mpv" if name == "mpv" else None), \
+                redirect_stdout(out):
+            code = D.run_doctor()
+        return code, out.getvalue()
+
+    code, text = doctor_with(Path("/tmp/older/bin/watch-smthn"))
+    check("U another copy first on PATH is named, without failing the report",
+          code == 0
+          and "(another copy comes first on PATH)" in text
+          and f"warning another watch-smthn comes first on PATH: {Path('/tmp/older/bin/watch-smthn')}" in text
+          and "launcher missing" not in text, text)
+    code, text = doctor_with(None)
+    check("U no copy on PATH at all is the launcher warning",
+          "(not on PATH)" in text and "launcher" in text.split("warning ", 1)[-1]
+          and "another watch-smthn" not in text, text)
 
     out = io.StringIO()
     with patched(D, "load_config", lambda: {}), \
             patched(D, "_config_path", lambda: (Path("/tmp/u-config.yaml"), False)), \
             patched(D, "FAVORITES_FILE", Path("/tmp/u-favorites.json")), \
             patched(D, "_launcher",
-                    lambda: (Path("/tmp/u-venv/bin/watch-smthn"), True)), \
+                    lambda: (Path("/tmp/u-venv/bin/watch-smthn"),
+                             Path("/tmp/u-venv/bin/watch-smthn"))), \
             patched(L.shutil, "which",
                     lambda name: "/opt/mpv/mpv" if name == "mpv" else None), \
             redirect_stdout(out):

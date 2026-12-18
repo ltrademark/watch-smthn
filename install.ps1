@@ -101,17 +101,33 @@ if ($LASTEXITCODE -ne 0) {
     throw "pip install -e . failed"
 }
 
-# Put .venv-win\Scripts on the user PATH so the command works from any directory.
-# The entry itself is computed near the top of this script.
-if ($entries -notcontains $venvScripts) {
+# Put .venv-win\Scripts first on the user PATH so the command works from any
+# directory, and so an older copy elsewhere on PATH (a clone set up before,
+# say) can't quietly run instead. The entry is computed near the top.
+$front = @($venvScripts) + @($entries | Where-Object { $_.TrimEnd('\') -ne $venvScripts })
+if (($entries -join ';') -ne ($front -join ';')) {
     try {
-        [Environment]::SetEnvironmentVariable("Path", (($entries + $venvScripts) -join ';'), "User")
-        Say "added $venvScripts to your user PATH (new terminals only)"
+        [Environment]::SetEnvironmentVariable("Path", ($front -join ';'), "User")
+        if ($entries -contains $venvScripts) {
+            Say "moved $venvScripts to the front of your user PATH"
+        } else {
+            Say "added $venvScripts to your user PATH"
+        }
     } catch {
         Say "could not update your user PATH: $($_.Exception.Message)"
         Say "  run it with: $venvScripts\watch-smthn.exe"
     }
 }
+# This window too, not only new ones.
+$env:Path = (@($venvScripts) + @($env:Path -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $venvScripts })) -join ';'
+
+# The system PATH always comes before the user PATH, so a copy installed there
+# still wins in new terminals; all this script can do is say where it is.
+$systemPath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+$shadow = @($systemPath -split ';' | Where-Object { $_ } |
+    ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') } |
+    Where-Object { $_ -ne $venvScripts -and (Test-Path (Join-Path $_ 'watch-smthn.exe')) }) |
+    Select-Object -First 1
 
 $report = (& ".\.venv-win\Scripts\python.exe" -m watch_smthn --doctor 2>&1 | Out-String)
 $doctorStatus = $LASTEXITCODE
@@ -124,6 +140,15 @@ if ($report -match "missing player") {
 }
 if ($report -match "warning .*streamlink") {
     Say "  optional:     winget install streamlink    (only for custom streamlink sources)"
+}
+if ($shadow) {
+    Say ""
+    Say "  PATH:         $shadow\watch-smthn.exe is on the system PATH, so new terminals run it instead"
+    Say "                remove that copy, or take $shadow off the system PATH"
+} elseif ($report -match "warning another watch-smthn comes first on PATH: (.+)") {
+    Say ""
+    Say "  PATH:         $($Matches[1].Trim()) runs instead of this install"
+    Say "                remove that copy, or take its folder off your PATH"
 }
 if ($report -match "warning .*launcher") {
     Say ""

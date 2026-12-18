@@ -1560,6 +1560,12 @@ async def session_main():
         print("\n[Z] update notice with a reload button")
         from watch_smthn.updater import UpdateInfo
         toast, flag = app.query_one("#update-toast"), app.query_one("#update-flag")
+        rechecks = [t for t in app._timers
+                    if getattr(t._callback, "__name__", "") == "_check_for_update"]
+        check("Z an open app checks for updates again every 6 hours",
+              len(rechecks) == 1 and rechecks[0]._interval == 6 * 60 * 60
+              and appmod.UPDATE_CHECK_SECONDS == 6 * 60 * 60,
+              str([(getattr(t._callback, "__name__", t._callback), t._interval) for t in app._timers]))
         refresh = app.query_one("#update-refresh")
         check("Z no notice or flag before an update is found, just the refresh arrow",
               not toast.display and not flag.display and refresh.display
@@ -1622,6 +1628,10 @@ async def session_main():
               not toast.display and flag.display
               and flag.region.right <= app.query_one("#version-badge").region.x,
               f"toast={toast.display} flag={flag.display} {flag.region}")
+        app._update_found(UpdateInfo(current="0.2.2", latest="v9.9.9", kind="archive"))
+        await pilot.pause(0.2)
+        check("Z a later check finding the same release leaves the notice closed",
+              not toast.display and flag.display)
         await pilot.click("#update-flag")
         await pilot.pause(0.2)
         check("Z clicking the flag brings the notice back",
@@ -1632,7 +1642,7 @@ async def session_main():
             await pilot.pause(0.2)
         check("Z the reload button exits so main() can install and relaunch",
               exits == [(appmod.EXIT_UPDATE,)], str(exits))
-        app._update_found(UpdateInfo(current="0.2.2", latest="v9.9.9", kind="git"))
+        app._update_found(UpdateInfo(current="0.2.2", latest="v9.9.10", kind="git"))
         await pilot.pause(0.2)
         message = str(app.query_one("#update-toast-message").render())
         check("Z a git checkout gets the git pull hint and no reload button",

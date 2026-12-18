@@ -44,6 +44,8 @@ from .widgets import (ClickableText, PlayableDataTable, UpdateToast, edge_bottom
 
 SETTLE_SECONDS = 1.5
 REAP_SECONDS = 5.0
+# Every launch checks for updates; an app left open checks again this often.
+UPDATE_CHECK_SECONDS = 6 * 60 * 60
 # What run() returns when the user picked "Reload to apply update"; main()
 # then installs the release and starts the app again.
 EXIT_UPDATE = "update"
@@ -144,6 +146,7 @@ class WatchSmthnApp(App):
         self.query_one("#update-flag").tooltip = "Show the update"
         if update_check_enabled(self.config):
             self._check_for_update()
+            self.set_interval(UPDATE_CHECK_SECONDS, self._check_for_update)
 
     def on_resize(self, event: Resize) -> None:
         self._update_sidebar_geometry()
@@ -645,12 +648,15 @@ class WatchSmthnApp(App):
 
     @work(thread=True, exclusive=True, group="update-check")
     def _check_for_update(self) -> None:
-        """Look for a newer release tag once per launch, off the UI thread."""
+        """Look for a newer release tag, off the UI thread."""
         info = check_for_update()
         if info:
             self.call_from_thread(self._update_found, info)
 
     def _update_found(self, info: UpdateInfo) -> None:
+        # A later check finding the same release leaves a closed notice closed.
+        if self.update_info and self.update_info.latest == info.latest:
+            return
         self.update_info = info
         self.action_show_update()
 
@@ -713,7 +719,7 @@ class WatchSmthnApp(App):
 
     @work(thread=True, exclusive=True, group="update-check")
     def _check_now(self) -> None:
-        """The refresh arrow: ask GitHub now, skipping the 6 hour cache."""
+        """The refresh arrow: ask GitHub now, even with automatic checks off."""
         reached, info = check_now()
         self.call_from_thread(self._check_now_done, reached, info)
 

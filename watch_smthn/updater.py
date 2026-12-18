@@ -12,7 +12,6 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,12 +21,6 @@ from . import __version__
 from .debug import dbg, dbg_error
 
 REPO = "ltrademark/watch-smthn"
-CACHE_FILE = Path.home() / ".config" / "watch-smthn" / "update-check.json"
-# How long a launch trusts the last answer before asking GitHub again. A
-# failed check (offline, timeout, rate limit) is retried much sooner, so one
-# bad moment doesn't hide a release for hours.
-CACHE_TTL = 6 * 60 * 60
-FAILURE_TTL = 15 * 60
 OPT_OUT_ENV = "WATCH_SMTHN_NO_UPDATE_CHECK"
 
 SH_ONE_LINER = f"curl -fsSL https://raw.githubusercontent.com/{REPO}/master/watch-smthn.sh | bash"
@@ -108,70 +101,32 @@ class UpdateInfo:
         return f"reinstall with: {SH_ONE_LINER}  (Windows: {PS_ONE_LINER})"
 
 
-def _read_cache() -> dict | None:
-    try:
-        data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("checked"), (int, float)):
-            return data
-    except Exception as exc:
-        dbg(f"update cache unreadable: {exc!r}")
-    return None
-
-
-def _write_cache(latest: str | None, now: float) -> None:
-    try:
-        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        CACHE_FILE.write_text(json.dumps({"checked": now, "latest": latest}), encoding="utf-8")
-    except Exception as exc:
-        dbg(f"update cache not written: {exc!r}")
-
-
 def _newer_than_current(latest: str | None) -> bool:
     latest_v = parse_version(latest) if latest else None
     current_v = parse_version(__version__)
     return latest_v is not None and current_v is not None and latest_v > current_v
 
 
-def check_for_update(
-    *,
-    force: bool = False,
-    now: float | None = None,
-    fetch: Callable[[], str | None] = fetch_latest_tag,
-) -> UpdateInfo | None:
-    if not force and os.environ.get(OPT_OUT_ENV):
-        return None
-    now = time.time() if now is None else now
-    cache = None if force else _read_cache()
-    age = now - cache["checked"] if cache is not None else None
-    ttl = CACHE_TTL if cache is not None and cache.get("latest") else FAILURE_TTL
-    if age is not None and 0 <= age < ttl:
-        latest = cache.get("latest")
-        dbg(f"update check: cached {latest!r} from {int(age)}s ago")
-    else:
-        latest = fetch()
-        _write_cache(latest, now)
-        dbg(f"update check: asked GitHub, latest {latest!r}")
-    if not _newer_than_current(latest):
-        dbg(f"update check: v{__version__} is current")
-        return None
-    return UpdateInfo(current=__version__, latest=latest, kind=install_kind(install_root()))
-
-
-def check_now(fetch: Callable[[], str | None] = fetch_latest_tag,
-              now: float | None = None) -> tuple[bool, UpdateInfo | None]:
-    """Ask GitHub right away, for the refresh button: no cache, no opt-out.
+def check_now(fetch: Callable[[], str | None] = fetch_latest_tag) -> tuple[bool, UpdateInfo | None]:
+    """Ask GitHub for the newest release.
 
     Returns whether GitHub answered, and the update if there is one, so the
-    caller can tell "you're up to date" apart from "couldn't check".
+    refresh arrow can tell "you're up to date" apart from "couldn't check".
     """
     latest = fetch()
-    _write_cache(latest, time.time() if now is None else now)
-    dbg(f"update check (manual): latest {latest!r}")
+    dbg(f"update check: latest {latest!r}, running v{__version__}")
     if latest is None:
         return False, None
     if not _newer_than_current(latest):
         return True, None
     return True, UpdateInfo(current=__version__, latest=latest, kind=install_kind(install_root()))
+
+
+def check_for_update(fetch: Callable[[], str | None] = fetch_latest_tag) -> UpdateInfo | None:
+    """The automatic check, at launch and every few hours after: honours the opt-out."""
+    if os.environ.get(OPT_OUT_ENV):
+        return None
+    return check_now(fetch)[1]
 
 
 def archive_url(tag: str, *, windows: bool) -> str:
@@ -217,7 +172,6 @@ def run_update(out: Callable[..., None] = print, *, execvpe=None, popen=None,
         return 1
 
     latest = fetch_latest_tag()
-    _write_cache(latest, time.time())
     if latest is None:
         out("Could not reach GitHub to look for updates.")
         return 2

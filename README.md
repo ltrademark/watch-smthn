@@ -52,6 +52,30 @@ Each script creates its own venv (`.venv` for Linux and WSL, `.venv-win` for Win
 
 On Linux and WSL the command is linked into `~/.local/bin`; on Windows `.venv-win\Scripts` goes first on your user `PATH`, and on the `PATH` of the window you installed from, so it works right away. If the report still says it is not on `PATH`, add the line it prints to your shell profile and open a new terminal. If another `watch-smthn` (an older clone, say) comes first on `PATH`, the report and the installer name it, since typing `watch-smthn` would start that copy instead.
 
+### Installing players
+
+Run in a terminal, both installers open a short setup wizard after installing watch-smthn: tick what you want and it installs it, then the report shows where everything ended up.
+
+- **mpv**, **VLC** and **ffplay** (part of ffmpeg) come from your package manager: apt, dnf, pacman or zypper on Linux and WSL (`sudo` asks for your password), winget on Windows, or Chocolatey when you pick it (Windows asks for admin rights).
+- **streamlink**, for Twitch and YouTube rows, goes into watch-smthn's own venv with pip, so it needs no `sudo` and stays current.
+- **wslu**, on WSL only, lets `Open in browser` reach your Windows browser.
+
+Anything already installed is listed as found and left alone. Run the wizard again any time with `watch-smthn --setup`. It is skipped in CI, during `--update`, and when `WATCH_SMTHN_NO_SETUP=1` is set. Everything it installs is written to `~/.config/watch-smthn/installed.json`, which is how uninstalling knows what is safe to remove.
+
+### Uninstalling
+
+```bash
+watch-smthn --uninstall
+```
+
+Pick what to remove, check the list of exactly what that means, then confirm:
+
+- **watch-smthn**: the app, its venv and Python packages, and the `watch-smthn` command (`~/.local/bin` link, or the `PATH` entry on Windows). A git clone keeps its source; only its venv goes.
+- **Settings & data**: your config (and its `.bak`), favorites and logs. Other files you keep in that folder stay.
+- **Players & tools watch-smthn installed**: only what the setup wizard installed, from its record. A player you installed yourself never shows up here.
+
+**All** ticks everything. On Windows the app can't delete itself while it runs, so the last step finishes in a new PowerShell window.
+
 **One clone, both tabs.** Because the two platforms keep separate venvs, an Ubuntu tab and a PowerShell tab of the same clone in one Windows Terminal window can both run `watch-smthn` without touching each other: each installer only ever manages its own directory. If the clone was installed before that split, run each script once to migrate. `.\install.ps1` moves your `PATH` entry from `.venv\Scripts` to `.venv-win\Scripts` and says so, while `./install.sh` reclaims `.venv` when it finds a Windows build in it and says so too.
 
 To do it by hand instead:
@@ -295,6 +319,7 @@ Adding a source from the app rewrites the config file in its own format (YAML or
 ```bash
 .venv/bin/python tests/regression.py
 .venv/bin/python tests/updater.py
+.venv/bin/python tests/manage.py
 ```
 
 Each suite is a single script, using `asyncio` and Textual's own headless `run_test`, so no test framework needs installing. They print a pass count and exit nonzero on any failure. Both are hermetic: the regression suite points the home directory at a temporary sandbox and loads the playlists in `tests/fixtures`, so it never reads or writes your real config or favorites and never touches the network.
@@ -312,8 +337,9 @@ Each suite is a single script, using `asyncio` and Textual's own headless `run_t
 - `watch_smthn/launchers.py`: platform-specific process spawning, executable discovery, the URL opener and editor.
 - `watch_smthn/updater.py`: the release check and `--update`.
 - `watch_smthn/doctor.py`: the `--doctor` report.
+- `watch_smthn/deps.py`, `manage.py`, `wizard.py`: what `--setup` can install and how, running setup and uninstall, and their two wizards.
 - `watch_smthn/favorites.py`: favorites persistence.
-- `tests/regression.py`, `tests/updater.py`, `tests/fixtures/`: the test suites and their offline playlists.
+- `tests/regression.py`, `tests/updater.py`, `tests/manage.py`, `tests/fixtures/`: the test suites and their offline playlists.
 
 ## License
 

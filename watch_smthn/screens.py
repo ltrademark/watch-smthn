@@ -7,7 +7,8 @@ from typing import Any, Optional
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.events import Click
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
@@ -88,17 +89,17 @@ class AddSourceScreen(ModalScreen[Optional[dict[str, Any]]]):
     #add-source-dialog {
         width: 54;
         height: auto;
-        max-height: 80%;
+        max-height: 90%;
         border: round $primary;
         background: #0a0a0a;
-        padding: 2 2 1 2;
+        padding: 1 2;
     }
     #add-source-title {
         width: 100%;
         text-align: center;
         text-style: bold;
         color: white;
-        margin-bottom: 2;
+        margin-bottom: 1;
     }
     #add-source-dialog Label {
         width: 100%;
@@ -173,9 +174,12 @@ class AddSourceScreen(ModalScreen[Optional[dict[str, Any]]]):
         color: $text-muted;
         margin-bottom: 1;
     }
+    #add-source-body {
+        height: auto;
+    }
     #add-source-buttons {
         height: 3;
-        margin-top: 2;
+        margin-top: 1;
         width: 100%;
     }
     #add-source-buttons Button {
@@ -217,30 +221,54 @@ class AddSourceScreen(ModalScreen[Optional[dict[str, Any]]]):
     def compose(self) -> ComposeResult:
         with Vertical(id="add-source-dialog"):
             yield Label("Add Source", id="add-source-title")
-            yield Label("Platform:")
-            with Vertical(id="platform-grid"):
-                for start in range(0, len(self.PLATFORMS), 3):
-                    with Horizontal():
-                        for platform in self.PLATFORMS[start:start + 3]:
-                            yield Static(platform, id=f"plat-{platform}")
-            with Vertical(id="streamlink-fields"):
-                yield Vertical(self._entry_row("handle-list"), id="handle-list",
-                               classes="row-list")
-                yield Button("+ Add handle", classes="add-row-btn",
-                             name="handle-list")
-            with Vertical(id="custom-fields"):
-                yield Label("Source Name:")
-                yield Input(placeholder="e.g. My IPTV", id="source-name-input")
-                yield Label("URLs:")
-                yield Vertical(self._entry_row("url-list"), id="url-list",
-                               classes="row-list")
-                yield Button("+ Add URL", classes="add-row-btn", name="url-list")
+            # The form scrolls when the window is short; the title and the
+            # Save / Cancel buttons stay in view outside it.
+            with VerticalScroll(id="add-source-body"):
+                yield Label("Platform:")
+                with Vertical(id="platform-grid"):
+                    for start in range(0, len(self.PLATFORMS), 3):
+                        with Horizontal():
+                            for platform in self.PLATFORMS[start:start + 3]:
+                                yield Static(platform, id=f"plat-{platform}")
+                with Vertical(id="streamlink-fields"):
+                    yield Vertical(self._entry_row("handle-list"), id="handle-list",
+                                   classes="row-list")
+                    yield Button("+ Add handle", classes="add-row-btn",
+                                 name="handle-list")
+                with Vertical(id="custom-fields"):
+                    yield Label("Source Name:")
+                    yield Input(placeholder="e.g. My IPTV", id="source-name-input")
+                    yield Label("URLs:")
+                    yield Vertical(self._entry_row("url-list"), id="url-list",
+                                   classes="row-list")
+                    yield Button("+ Add URL", classes="add-row-btn", name="url-list")
             with Horizontal(id="add-source-buttons"):
                 yield Button("Save", id="save-btn", variant="primary")
                 yield Button("Cancel", id="cancel-btn", variant="default")
 
     def on_mount(self) -> None:
         self._show_platform()
+        self.call_after_refresh(self._fit_to_window)
+
+    def on_resize(self) -> None:
+        self.call_after_refresh(self._fit_to_window)
+
+    def _fit_to_window(self) -> None:
+        """Cap the form at the room the window leaves, so it scrolls instead
+        of pushing Save and Cancel out of view. Below the cap the dialog
+        stays as short as its content."""
+        try:
+            dialog = self.query_one("#add-source-dialog")
+            title = self.query_one("#add-source-title")
+            buttons = self.query_one("#add-source-buttons")
+        except NoMatches:
+            return
+        def taken(widget) -> int:  # rows it uses, margins included
+            return widget.outer_size.height + widget.styles.margin.height
+
+        room = (int(self.size.height * 0.9) - dialog.styles.gutter.height
+                - taken(title) - taken(buttons))
+        self.query_one("#add-source-body").styles.max_height = max(1, room)
 
     def _show_platform(self) -> None:
         for platform in self.PLATFORMS:

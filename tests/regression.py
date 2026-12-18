@@ -1515,6 +1515,25 @@ async def session_main():
         screen.dismiss(None)
         await pilot.pause(0.2)
 
+        # A short window used to push Save and Cancel below the dialog's edge.
+        for height in (14, 20):
+            await pilot.resize_terminal(100, height)
+            screen = AddSourceScreen({})
+            await app.push_screen(screen, dismissed.append)
+            await pilot.pause(0.3)
+            screen.selected_platform = "custom"
+            screen._show_platform()
+            await pilot.pause(0.3)
+            buttons = [screen.query_one(f"#{b}") for b in ("save-btn", "cancel-btn")]
+            hits = [screen.get_widget_at(b.region.x + 1, b.region.y + 1)[0] for b in buttons]
+            check(f"X at {height} rows Save and Cancel stay on screen and the form scrolls",
+                  hits == buttons and screen.query_one("#add-source-body").max_scroll_y > 0,
+                  f"{[getattr(h, 'id', h) for h in hits]}")
+            screen.dismiss(None)
+            await pilot.pause(0.2)
+        await pilot.resize_terminal(120, 40)
+        await pilot.pause(0.3)
+
         print("\n[W] loading, focus and streamlink without players")
         before = list(app.all_channels)
         stale = app._load_generation - 1

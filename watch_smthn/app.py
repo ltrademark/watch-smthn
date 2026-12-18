@@ -31,7 +31,7 @@ from .favorites import load_favorites, toggle_favorite
 from .launchers import (check_launchable, discard_log, open_in_editor, open_sink,
                         player_log_path, read_tail, resolve_tool, spawn,
                         summarize)
-from .models import Channel, Player
+from .models import Channel, Player, PlayerType
 from .players import (DEFAULT_PLAYERS, build_streamlink_command,
                       find_available_players, launch_player)
 from .screens import AddSourceScreen, PlayerSelectScreen
@@ -41,6 +41,8 @@ from .widgets import PlayableDataTable, edge_bottom, edge_divider, edge_top
 
 SETTLE_SECONDS = 1.5
 REAP_SECONDS = 5.0
+# The picker's entry for "play this streamer row through streamlink".
+STREAMLINK_CHOICE = Player(name="streamlink", player_type=PlayerType.CUSTOM)
 
 
 class WatchSmthnApp(App):
@@ -462,37 +464,56 @@ class WatchSmthnApp(App):
 
     # -- playing ------------------------------------------------------------------------
 
+    def _players_for(self, channel: Channel) -> list[Player]:
+        """The picker's choices for a row.
+
+        A streamer row (Twitch, YouTube, ...) plays through streamlink or opens
+        its page in the browser. A TV row is a raw stream URL a browser can't
+        play, so it only gets real players.
+        """
+        browsers = [p for p in self.available_players
+                    if p.player_type == PlayerType.WEB]
+        if channel.is_streamlink:
+            return [STREAMLINK_CHOICE, *browsers]
+        return [p for p in self.available_players if p.player_type != PlayerType.WEB]
+
     def action_play_selected(self) -> None:
         channel = self._selected_channel()
         if not channel:
             return
-        default = next((p for p in self.available_players if p.is_default), None)
-        if channel.is_streamlink or default:
+        if channel.is_streamlink:
+            self._launch(channel, None)
+            return
+        default = next((p for p in self._players_for(channel) if p.is_default), None)
+        if default:
             self._launch(channel, default)
         else:
             self._show_player_select(channel)
 
     def action_play_with_select(self) -> None:
         channel = self._selected_channel()
-        if not channel:
-            return
-        if channel.is_streamlink:
-            # streamlink opens its own player, so there is nothing to pick.
-            self._launch(channel, None)
-        else:
+        if channel:
             self._show_player_select(channel)
 
     def _show_player_select(self, channel: Channel) -> None:
-        if not self.available_players:
+        players = self._players_for(channel)
+        if not players:
             self.notify("No players found! Run watch-smthn --doctor to see why.",
                         severity="error")
             return
-        self.push_screen(PlayerSelectScreen(self.available_players, channel.name),
-                         lambda player: player and self._launch(channel, player))
+
+        def picked(player: Optional[Player]) -> None:
+            if player is not None:
+                self._launch(channel, None if player is STREAMLINK_CHOICE else player)
+
+        self.push_screen(PlayerSelectScreen(players, channel.name), picked)
 
     def _launch(self, channel: Channel, player: Optional[Player]) -> None:
-        """Start channel in player, or through streamlink for a streamer row."""
-        via = "streamlink" if channel.is_streamlink else getattr(player, "name", None)
+        """Start channel in player. A streamer row goes through streamlink
+        unless the browser was picked."""
+        use_streamlink = channel.is_streamlink and (
+            player is None or player.player_type != PlayerType.WEB)
+        via = "streamlink" if use_streamlink else getattr(player, "name", None)
         dbg(f"launch: {channel.name!r} via {via!r} url={channel.url!r}")
         problem = check_launchable(channel.url)
         if problem:
@@ -502,7 +523,7 @@ class WatchSmthnApp(App):
 
         sink = open_sink()
         log_path: Optional[str] = None
-        if channel.is_streamlink:
+        if use_streamlink:
             label = channel.extra.get("platform", "streamlink")
             success = f"Playing {channel.name} via {label}"
             exe = resolve_tool("streamlink", get_player_paths(self.config))

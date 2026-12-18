@@ -233,7 +233,7 @@ players:
 | `args`         | list of str                                                             | `[]`     | Extra arguments inserted after `command` and before the URL.                                          |
 | `default`      | bool                                                                    | `false`  | Marks this as the preferred player.                                                                   |
 
-Four players are built in: MPV (default), VLC, ffplay, and Open in browser. The browser player uses the system default browser: `os.startfile` on Windows, otherwise the first of `xdg-open`, `wslview` and `explorer.exe` that is installed, so a bare WSL install still reaches the Windows browser. A player only appears in the picker if its command is found on `PATH`, which is why an empty `command` list plus a `custom` type never shows up.
+Four players are built in: MPV (default), VLC, ffplay, and Open in browser. The browser player uses the system default browser: `os.startfile` on Windows, otherwise the first of `xdg-open`, `wslview` and `explorer.exe` that is installed, so a bare WSL install still reaches the Windows browser. The browser is only offered for streamer rows (Twitch, YouTube and the other `type: st` platforms), since a TV row is a raw stream URL a browser can't play. A player only appears in the picker if its command is found on `PATH`, which is why an empty `command` list plus a `custom` type never shows up.
 
 ### player_paths
 
@@ -280,7 +280,7 @@ A plain list appends and deduplicates. The mapping form takes `override` and `ur
 
 - `iptv` is reserved. It always exists as a bundled source, so a user source with that name is dropped with a warning.
 - Source names are unique regardless of case: a second `twitch` after `Twitch` is dropped with a warning.
-- `type: st` sources ignore the player picker. They always launch through `streamlink <url> best`, so `streamlink` must be installed for those rows to play, and no other player has to be.
+- `type: st` rows play through `streamlink <url> best` on `enter`, so `streamlink` must be installed for those rows to play, and no other player has to be. `p` on one of those rows lets you pick between streamlink and opening the channel page in your browser.
 - The platform for an `st` source is the source name lowercased, matched against Twitch, YouTube, Bilibili, Dailymotion, and AfreecaTV. An unmatched name still works; the handle is passed to streamlink as-is.
 - Search parameters are `country:`, `lang:`, and `group:`. Plain text matches name, group, content type, country, and language.
 

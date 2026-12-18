@@ -1515,6 +1515,39 @@ async def session_main():
               launched and launched[0][1].startswith("https://www.twitch.tv/"),
               str(launched))
 
+        print("\n[Y] open in browser only for streamer rows")
+        from watch_smthn.models import Player, PlayerType
+        mpv = Player(name="MPV", player_type=PlayerType.MPV, command=["mpv"],
+                     is_default=True)
+        web = Player(name="Open in browser", player_type=PlayerType.WEB)
+        twitch_row = app._selected_channel()
+        tv_row = Channel(name="TvRow", url="http://x/tv.m3u8")
+        with patched(app, "available_players", [mpv, web]):
+            check("Y a TV row's picker leaves out the browser",
+                  [p.name for p in app._players_for(tv_row)] == ["MPV"],
+                  str([p.name for p in app._players_for(tv_row)]))
+            check("Y a streamer row's picker offers streamlink and the browser",
+                  [p.name for p in app._players_for(twitch_row)]
+                  == ["streamlink", "Open in browser"],
+                  str([p.name for p in app._players_for(twitch_row)]))
+        with patched(app, "available_players", [web]), \
+                patched(app, "notify", capture), \
+                patched(app, "_selected_channel", lambda: tv_row):
+            notes.clear()
+            app.action_play_with_select()
+            check("Y a TV row with only the browser reports no players",
+                  any("No players found" in n for n in notes), str(notes))
+        opened, launched = [], []
+        with patched(appmod, "launch_player",
+                     lambda p, u, sink=None, **kw: opened.append((p.name, u))), \
+                patched(appmod, "spawn", lambda cmd, **kw: launched.append(cmd)), \
+                patched(app, "notify", capture), \
+                patched(app, "_watch_launch", lambda *a, **k: None):
+            app._launch(twitch_row, web)
+        check("Y picking the browser on a streamer row opens its page, not streamlink",
+              opened == [("Open in browser", twitch_row.url)] and not launched,
+              f"opened={opened} launched={launched}")
+
         search = app.query_one("#search-bar")
         search.focus()
         search.value = "abc"

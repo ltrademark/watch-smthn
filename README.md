@@ -190,6 +190,56 @@ Favorites are stored separately at `~/.config/watch-smthn/favorites.json`. The a
 
 Anything else in the file is ignored.
 
+### A complete example
+
+Every key in one file, with made-up sources and paths to swap for your own:
+
+```yaml
+# Your own playlists. Rows take their Group and Country from the file,
+# unless you set them here.
+sources:
+  - name: My TV
+    type: tv
+    urls:
+      - https://example.com/playlists/my-channels.m3u
+      - url: https://example.com/live/news.m3u8
+        title: Example News
+        group: News
+        country: US
+
+  # Live streams, played through streamlink. The source name picks the site.
+  - name: Twitch
+    type: st
+    urls:
+      - some_streamer
+      - another_streamer
+
+  # YouTube takes video IDs: the part after watch?v= in a video's link.
+  - name: YouTube
+    type: st
+    urls:
+      - aBcDeFgHiJk
+
+# More playlists for the built-in iptv source.
+add-iptv-urls:
+  - https://example.com/playlists/extra.m3u
+
+# Players installed somewhere watch-smthn doesn't look. Windows paths
+# work under WSL too, as /mnt/d/...
+player_paths:
+  mpv: D:\Apps\mpv\mpv.exe
+  vlc: D:\Apps\VLC\vlc.exe
+  streamlink: D:\Apps\streamlink\bin\streamlink.exe
+
+# What ctrl+e opens the config in. A plain command works everywhere.
+editor: code
+
+# Set to false to stop checking for new versions at launch.
+update-check: true
+```
+
+The same file works on Windows and under WSL, so you can copy it to both homes (`C:\Users\<you>\.config\watch-smthn\config.yaml` and `~/.config/watch-smthn/config.yaml`): under WSL, Windows paths in `player_paths` are read as `/mnt/<drive>/...`. On plain Linux, leave `player_paths` out, since players in `/usr/bin` are found on their own, or use Linux paths there. A configured path isn't checked, so one that doesn't exist on that machine makes the player fail when you press play.
+
 ### sources example:
 
 ```yaml
@@ -279,7 +329,7 @@ An override is used exactly as written, without an existence check, so a wrong p
 editor: code
 ```
 
-`ctrl+e` splits this value the way a shell would, so `editor: "code --wait"` and `editor: "kitty -e vim"` both work. It is checked before `VISUAL` and `EDITOR`, which are only consulted when `editor` is unset. The first word may be an absolute path (`editor: /usr/bin/nano`), and everything after it is passed to that command as arguments.
+`ctrl+e` splits this value the way a shell would, so `editor: "code --wait"` and `editor: "kitty -e vim"` both work. It is checked before `VISUAL` and `EDITOR`, which are only consulted when `editor` is unset. The first word may be an absolute path (`editor: /usr/bin/nano`), and everything after it is passed to that command as arguments. Because of that shell-style splitting, a Windows path needs forward slashes and quotes, `editor: '"C:/Program Files/Notepad++/notepad++.exe"'`, since backslashes are read as escapes. Unlike `player_paths`, an editor path isn't translated under WSL, so a file shared between Windows and WSL is best off with a plain command like `code`.
 
 On Windows, with `editor` unset, the `.yaml` file association is used first. When there is no usable association, the editor is looked for in the known install locations in the order `code`, `notepad++`, `notepad`, and a machine with none of them reports all three by name instead of silently opening nothing. Under WSL the same Windows executables are found through `/mnt/c/...`.
 

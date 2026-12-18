@@ -36,6 +36,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="install the newest release, if there is one, then exit",
     )
+    parser.add_argument(
+        "--setup",
+        action="store_true",
+        help="pick players and tools to install (mpv, VLC, ffplay, streamlink)",
+    )
+    parser.add_argument(
+        "--uninstall",
+        action="store_true",
+        help="pick what to remove: the app, settings, players it installed",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -53,6 +63,12 @@ def main(argv: list[str] | None = None) -> None:
     if args.update:
         from .updater import run_update
         sys.exit(run_update())
+    if args.setup:
+        from .manage import run_setup
+        sys.exit(run_setup())
+    if args.uninstall:
+        from .manage import run_uninstall
+        sys.exit(run_uninstall())
     from .app import EXIT_UPDATE, WatchSmthnApp
     if WatchSmthnApp().run() == EXIT_UPDATE:
         from .updater import run_update

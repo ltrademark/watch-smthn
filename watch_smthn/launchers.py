@@ -30,6 +30,8 @@ _KNOWN_INSTALL_PATHS: dict[str, tuple[str, ...]] = {
     "vlc": ("VideoLAN/VLC/vlc.exe", "Programs/VideoLAN/VLC/vlc.exe"),
     "mpv": ("mpv/mpv.exe", "Programs/mpv/mpv.exe"),
     "streamlink": ("Streamlink/bin/streamlink.exe",),
+    # winget's portable packages (Gyan.FFmpeg) link their tools here.
+    "ffplay": ("Microsoft/WinGet/Links/ffplay.exe",),
     "code": ("Microsoft VS Code/Code.exe",
              "Programs/Microsoft VS Code/Code.exe"),
     "notepad++": ("Notepad++/notepad++.exe",),
@@ -79,9 +81,24 @@ def resolve_executable(name: str) -> Optional[str]:
     return None
 
 
+def venv_tool(name: str) -> Optional[str]:
+    """A tool installed into watch-smthn's own venv, next to its python.
+
+    The setup wizard puts streamlink there; on Linux that folder is usually
+    not on PATH, since only the watch-smthn command itself is linked.
+    """
+    folder = Path(sys.executable).parent
+    for candidate in (f"{name}.exe", name) if _is_windows() else (name,):
+        path = folder / candidate
+        if path.is_file():
+            return str(path)
+    return None
+
+
 def resolve_tool(name: str,
                  overrides: Optional[dict[str, str]] = None) -> Optional[str]:
-    """Where to run a helper tool: a configured path first, then discovery.
+    """Where to run a helper tool: a configured path, then watch-smthn's own
+    venv, then discovery.
 
     The same rule find_available_players applies to players: an override is
     used as written apart from the WSL rewrite, and without an existence
@@ -91,7 +108,7 @@ def resolve_tool(name: str,
     if override:
         dbg(f"{name}: using configured path {override!r}")
         return normalize_path(override)
-    return resolve_executable(name)
+    return venv_tool(name) or resolve_executable(name)
 
 
 def normalize_path(value: str) -> str:

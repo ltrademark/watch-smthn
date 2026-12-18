@@ -138,6 +138,8 @@ def _update_env(root: Path, tag: str, windows: bool) -> dict[str, str]:
     env = dict(os.environ)
     env["WATCH_SMTHN_HOME"] = str(root)
     env["WATCH_SMTHN_ARCHIVE_URL"] = archive_url(tag, windows=windows)
+    # An update reinstalls over a working setup; the wizard is for new installs.
+    env["WATCH_SMTHN_NO_SETUP"] = "1"
     return env
 
 

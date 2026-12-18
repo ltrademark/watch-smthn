@@ -1,0 +1,416 @@
+"""Standalone checks for --setup and --uninstall. No package managers run, no pytest.
+
+Every command goes to a fake runner and every path lives in a sandbox home, so
+nothing on this machine is installed or removed.
+
+Run with: python tests/manage.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+SANDBOX_HOME = Path(tempfile.mkdtemp(prefix="watch-smthn-manage-"))
+os.environ["HOME"] = os.environ["USERPROFILE"] = str(SANDBOX_HOME)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from watch_smthn import deps, launchers, manage, updater  # noqa: E402
+from watch_smthn.deps import Installed  # noqa: E402
+from watch_smthn.wizard import (SetupApp, SetupChoice, UninstallApp,  # noqa: E402
+                                UninstallChoice)
+
+FAILURES: list[str] = []
+
+
+def check(name: str, cond: bool, detail: str = "") -> None:
+    print(("ok   " if cond else "FAIL ") + name + ("" if cond else f"  {detail}"))
+    if not cond:
+        FAILURES.append(name)
+
+
+@contextlib.contextmanager
+def patched(obj, name, value):
+    old = getattr(obj, name)
+    setattr(obj, name, value)
+    try:
+        yield
+    finally:
+        setattr(obj, name, old)
+
+
+def collect():
+    lines: list[str] = []
+    return lines, lambda *a: lines.append(" ".join(str(x) for x in a))
+
+
+class Runner:
+    """Records commands; fails any whose argv contains a word in fail_on."""
+
+    def __init__(self, fail_on=()):
+        self.calls: list[list[str]] = []
+        self.fail_on = set(fail_on)
+
+    def __call__(self, argv):
+        self.calls.append(list(argv))
+        return 1 if self.fail_on & set(argv) else 0
+
+
+class FakeApp:
+    """Stands in for a wizard: returns a preset choice from run()."""
+
+    def __init__(self, result):
+        self.result = result
+        self.args = None
+
+    def __call__(self, *args):
+        self.args = args
+        return self
+
+    def run(self):
+        return self.result
+
+
+def reset_home():
+    for path in sorted(SANDBOX_HOME.rglob("*"), reverse=True):
+        if path.is_dir() and not path.is_symlink():
+            path.rmdir()
+        else:
+            path.unlink()
+
+
+# -- commands -----------------------------------------------------------------------------
+
+print("[commands]")
+with patched(deps, "_sudo", lambda: ["sudo"]):
+    check("apt installs in one go with sudo",
+          deps.install_commands("apt", ["mpv", "vlc"]) == [["sudo", "apt-get", "install", "-y", "mpv", "vlc"]])
+    check("apt refreshes its lists first", deps.refresh_commands("apt") == [["sudo", "apt-get", "update"]])
+    check("pacman skips what's already there",
+          deps.install_commands("pacman", ["mpv"]) == [["sudo", "pacman", "-S", "--needed", "--noconfirm", "mpv"]])
+    check("dnf removes", deps.remove_commands("dnf", ["mpv"]) == [["sudo", "dnf", "remove", "-y", "mpv"]])
+with patched(deps, "_sudo", lambda: []):
+    check("root needs no sudo", deps.install_commands("zypper", ["mpv"])
+          == [["zypper", "--non-interactive", "install", "mpv"]])
+check("only apt needs a refresh", deps.refresh_commands("dnf") == [] and deps.refresh_commands("winget") == [])
+check("winget installs one package per command",
+      [c[3] for c in deps.install_commands("winget", ["shinchiro.mpv", "VideoLAN.VLC"])]
+      == ["shinchiro.mpv", "VideoLAN.VLC"])
+check("pip installs into this venv's python",
+      deps.install_commands("pip", ["streamlink"])[0][:4] == [sys.executable, "-m", "pip", "install"])
+with patched(deps, "is_admin", lambda: True):
+    check("choco in an admin shell runs as is",
+          deps.install_commands("choco", ["mpv", "vlc"]) == [["choco", "install", "mpv", "vlc", "-y"]])
+with patched(deps, "is_admin", lambda: False):
+    cmd = deps.install_commands("choco", ["mpv"])[0]
+    check("choco without admin goes through a UAC prompt",
+          cmd[0] == "powershell" and "-Verb RunAs" in cmd[-1] and "'mpv'" in cmd[-1], str(cmd))
+check("no packages, no commands", deps.install_commands("apt", []) == [])
+check("streamlink goes through pip with any manager",
+      deps.DEPS_BY_KEY["streamlink"].manager_for("apt") == "pip"
+      and deps.DEPS_BY_KEY["mpv"].manager_for("winget") == "winget")
+check("every player has a package for every manager",
+      all(deps.DEPS_BY_KEY[k].packages.get(m) for k in deps.PLAYER_KEYS
+          for m in (*deps.LINUX_MANAGERS, *deps.WINDOWS_MANAGERS)))
+with patched(deps, "is_wsl", lambda: False):
+    check("wslu is only offered on WSL", "wslu" not in [d.key for d in deps.platform_deps()])
+with patched(deps, "is_wsl", lambda: True):
+    check("wslu is offered on WSL", "wslu" in [d.key for d in deps.platform_deps()])
+
+venv_bin = SANDBOX_HOME / "venv" / "bin"
+venv_bin.mkdir(parents=True)
+(venv_bin / "streamlink").write_text("")
+with patched(launchers.sys, "executable", str(venv_bin / "python")), \
+        patched(launchers, "_is_windows", lambda: False), \
+        patched(launchers, "resolve_executable", lambda name: "/usr/bin/" + name):
+    check("streamlink in watch-smthn's venv wins over the system one",
+          launchers.resolve_tool("streamlink") == str(venv_bin / "streamlink"))
+    check("a configured path still wins over the venv",
+          launchers.resolve_tool("streamlink", {"streamlink": "/opt/sl"}) == "/opt/sl")
+    check("tools not in the venv fall back to discovery",
+          launchers.resolve_tool("ffplay") == "/usr/bin/ffplay")
+reset_home()
+
+# -- the record of what watch-smthn installed ------------------------------------------------
+
+print("\n[installed.json]")
+check("no record is an empty list", deps.load_manifest() == [])
+mpv, vlc, sl = (Installed("mpv", "apt", "mpv"), Installed("vlc", "apt", "vlc"),
+                Installed("streamlink", "pip", "streamlink"))
+deps.record_installed([mpv, sl])
+deps.record_installed([mpv, vlc])
+check("recording keeps each package once", deps.load_manifest() == [mpv, sl, vlc], str(deps.load_manifest()))
+deps.forget_installed([mpv, sl, vlc])
+check("forgetting everything removes the file", not deps.MANIFEST_FILE.exists())
+deps.MANIFEST_FILE.parent.mkdir(parents=True, exist_ok=True)
+deps.MANIFEST_FILE.write_text("{not json")
+check("a corrupt record reads as empty", deps.load_manifest() == [])
+check("labels name the manager", mpv.label == "mpv (apt)" and sl.label == "streamlink (pip)")
+reset_home()
+
+# -- setup ----------------------------------------------------------------------------------
+
+print("\n[setup]")
+run = Runner()
+lines, out = collect()
+with patched(deps, "_sudo", lambda: ["sudo"]):
+    done, failed = manage.install_deps("apt", ["mpv", "vlc", "streamlink"], out, run)
+check("apt refreshes, installs players together, pip does streamlink",
+      run.calls == [["sudo", "apt-get", "update"],
+                    ["sudo", "apt-get", "install", "-y", "mpv", "vlc"],
+                    [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "streamlink"]],
+      str(run.calls))
+check("successes are reported and recorded",
+      done == ["mpv", "vlc", "streamlink"] and not failed
+      and deps.load_manifest() == [mpv, vlc, sl], f"{done} {failed} {deps.load_manifest()}")
+reset_home()
+
+run = Runner(fail_on={"VideoLAN.VLC"})
+done, failed = manage.install_deps("winget", ["mpv", "vlc"], out, run)
+check("one winget failure doesn't sink the others", done == ["mpv"] and failed == ["vlc"], f"{done} {failed}")
+check("only the success is recorded", deps.load_manifest() == [Installed("mpv", "winget", "shinchiro.mpv")])
+reset_home()
+
+run = Runner(fail_on={"pacman"})
+with patched(deps, "_sudo", lambda: []):
+    done, failed = manage.install_deps("pacman", ["mpv", "vlc"], out, run)
+check("a failed batch records nothing", not done and failed == ["mpv", "vlc"] and deps.load_manifest() == [])
+
+run = Runner()
+done, failed = manage.install_deps(None, ["mpv", "streamlink"], out, run)
+check("without a package manager, pip still installs streamlink",
+      done == ["streamlink"] and failed == ["mpv"], f"{done} {failed}")
+reset_home()
+
+lines, out = collect()
+fake = FakeApp(None)
+code = manage.run_setup(out, Runner(), app_factory=fake)
+check("skipping setup installs nothing and says how to come back",
+      code == 0 and any("--setup" in line for line in lines), str(lines))
+fake = FakeApp(SetupChoice("apt", ["mpv"]))
+run = Runner()
+with patched(deps, "_sudo", lambda: []), patched(deps, "available_managers", lambda: ["apt"]):
+    code = manage.run_setup(out, run, app_factory=fake)
+check("setup hands the wizard what's found and what can install it",
+      fake.args[1] == ["apt"] and all(len(s) == 2 for s in fake.args[0]), str(fake.args))
+check("setup runs the choice", code == 0 and ["apt-get", "install", "-y", "mpv"] in run.calls, str(run.calls))
+reset_home()
+
+# -- uninstall ------------------------------------------------------------------------------
+
+print("\n[uninstall]")
+
+
+def make_install(kind: str) -> Path:
+    root = SANDBOX_HOME / "share" / "watch-smthn"
+    (root / ".venv" / "bin").mkdir(parents=True)
+    (root / ".venv" / "bin" / "watch-smthn").write_text("")
+    (root / "watch_smthn").mkdir()
+    if kind == "archive":
+        (root / updater.INSTALL_MARKER).write_text("")
+    elif kind == "git":
+        (root / ".git").mkdir()
+    link = SANDBOX_HOME / ".local" / "bin" / "watch-smthn"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(root / ".venv" / "bin" / "watch-smthn")
+    return root
+
+
+def make_settings() -> Path:
+    cfg = SANDBOX_HOME / ".config" / "watch-smthn"
+    cfg.mkdir(parents=True, exist_ok=True)
+    for name in ("config.yaml", "config.yaml.bak", "favorites.json", "debug.log"):
+        (cfg / name).write_text("x")
+    return cfg
+
+
+posix = sys.platform != "win32"
+if posix:
+    root = make_install("archive")
+    cfg = make_settings()
+    deps.record_installed([mpv, sl])
+    (cfg / "my-notes.txt").write_text("keep me")
+    with patched(manage, "install_root", lambda: root), patched(deps, "_sudo", lambda: []):
+        lines = manage.describe(UninstallChoice(app=True, settings=True, packages=[mpv, sl]))
+        check("confirm lists the package, the settings, the folder and the command",
+              any(line.startswith("mpv, uninstalled with apt") for line in lines)
+              and not any(line.startswith("streamlink") for line in lines)
+              and any("config.yaml" in line for line in lines)
+              and any("(the app" in line for line in lines)
+              and any("(the watch-smthn command)" in line for line in lines), "\n".join(lines))
+        run = Runner()
+        lines, out = collect()
+        code = manage.run_uninstall(
+            out, run, app_factory=FakeApp(UninstallChoice(app=True, settings=True, packages=[mpv, sl])))
+    check("removing everything uninstalls the apt package, not pip (it goes with the venv)",
+          run.calls == [["apt-get", "remove", "-y", "mpv"]], str(run.calls))
+    check("the install folder and the command link are gone",
+          code == 0 and not root.exists() and not (SANDBOX_HOME / ".local/bin/watch-smthn").is_symlink(),
+          "\n".join(lines))
+    check("settings go, a file of the user's own stays",
+          not (cfg / "config.yaml").exists() and not (cfg / "favorites.json").exists()
+          and (cfg / "my-notes.txt").exists())
+    check("the record is gone with everything in it", deps.load_manifest() == [])
+    reset_home()
+
+    root = make_install("git")
+    with patched(manage, "install_root", lambda: root):
+        check("a clone's app option names the venv and keeps the clone",
+              "your clone stays" in manage.app_note())
+        lines, out = collect()
+        manage.run_uninstall(out, Runner(), app_factory=FakeApp(UninstallChoice(app=True)))
+    check("a clone loses its venv and command, never its source",
+          not (root / ".venv").exists() and (root / "watch_smthn").exists() and (root / ".git").exists()
+          and not (SANDBOX_HOME / ".local/bin/watch-smthn").is_symlink(), "\n".join(lines))
+    reset_home()
+
+root = SANDBOX_HOME / "plain"
+(root / "watch_smthn").mkdir(parents=True)
+with patched(manage, "install_root", lambda: root):
+    check("a pip install can't remove itself, so the option is off", manage.app_note() is None)
+    fake = FakeApp(UninstallChoice(app=True))
+    lines, out = collect()
+    manage.run_uninstall(out, Runner(), app_factory=fake)
+    check("and asking anyway removes nothing", root.exists())
+reset_home()
+
+cfg = make_settings()
+deps.record_installed([mpv])
+lines, out = collect()
+manage.run_uninstall(out, Runner(), app_factory=FakeApp(UninstallChoice(settings=True)))
+check("removing settings keeps the record while its players are still installed",
+      deps.load_manifest() == [mpv] and not (cfg / "config.yaml").exists())
+run = Runner(fail_on={"remove"})
+with patched(deps, "_sudo", lambda: []):
+    code = manage.run_uninstall(out, run, app_factory=FakeApp(UninstallChoice(packages=[mpv])))
+check("a failed removal keeps it on the record", code == 1 and deps.load_manifest() == [mpv])
+with patched(deps, "_sudo", lambda: []):
+    code = manage.run_uninstall(out, Runner(), app_factory=FakeApp(UninstallChoice(packages=[mpv])))
+check("a removed player comes off the record", code == 0 and deps.load_manifest() == [])
+lines, out = collect()
+check("cancelling removes nothing",
+      manage.run_uninstall(out, Runner(), app_factory=FakeApp(None)) == 0 and "Nothing removed." in lines)
+reset_home()
+
+root = SANDBOX_HOME / "win" / "watch-smthn"
+(root / ".venv-win" / "Scripts").mkdir(parents=True)
+(root / updater.INSTALL_MARKER).write_text("")
+spawns = []
+with patched(manage, "install_root", lambda: root), patched(deps, "is_windows", lambda: True):
+    lines, out = collect()
+    manage.run_uninstall(out, Runner(), app_factory=FakeApp(UninstallChoice(app=True)),
+                         popen=lambda args, **kw: spawns.append((args, kw)))
+script = spawns[0][0][-1] if spawns else ""
+check("Windows removes the app from a new window once this one exits",
+      f"Wait-Process -Id {os.getpid()}" in script and "Remove-Item -LiteralPath" in script
+      and str(root) in script and root.exists(), script)
+check("and takes its folder off the user PATH",
+      "SetEnvironmentVariable('Path'" in script and str(root / ".venv-win" / "Scripts") in script, script)
+reset_home()
+
+check("~ shortens paths in the home folder",
+      manage.tilde(SANDBOX_HOME / ".config" / "x") == os.path.join("~", ".config", "x")
+      and manage.tilde(Path("/opt/x")) == str(Path("/opt/x")))
+
+check("--update never opens the setup wizard",
+      updater._update_env(SANDBOX_HOME, "v1.0.0", windows=False).get("WATCH_SMTHN_NO_SETUP") == "1")
+
+
+# -- the wizards themselves -------------------------------------------------------------------
+
+print("\n[wizards]")
+
+
+async def wizards():
+    dep = deps.DEPS_BY_KEY
+    none_found = [(dep["mpv"], None), (dep["vlc"], None), (dep["streamlink"], None)]
+    app = SetupApp(none_found, ["winget", "choco"])
+    async with app.run_test(size=(100, 34)) as pilot:
+        await pilot.pause(0.2)
+        check("with no player at all, mpv starts ticked",
+              app.query_one("#deps").selected == ["mpv"], str(app.query_one("#deps").selected))
+        await pilot.click("#install")
+        await pilot.pause(0.2)
+    check("install returns the manager and the ticks",
+          app.return_value == SetupChoice("winget", ["mpv"]), str(app.return_value))
+
+    app = SetupApp([(dep["mpv"], "/usr/bin/mpv"), (dep["vlc"], None)], ["winget", "choco"])
+    async with app.run_test(size=(100, 34)) as pilot:
+        await pilot.pause(0.2)
+        check("with a player found, nothing starts ticked", app.query_one("#deps").selected == [])
+        await pilot.click("#manager-choco")
+        await pilot.pause(0.2)
+        check("picking Chocolatey switches the manager", app.manager == "choco", str(app.manager))
+        await pilot.click("#skip")
+        await pilot.pause(0.2)
+    check("skip returns nothing", app.return_value is None)
+
+    app = SetupApp([(dep["mpv"], "/usr/bin/mpv")], [])
+    async with app.run_test(size=(100, 34)) as pilot:
+        await pilot.pause(0.2)
+        check("nothing missing says so",
+              "already here" in str(app.query_one("#unavailable").render()))
+        await pilot.click("#install")
+        await pilot.pause(0.2)
+    check("and installs nothing", app.return_value is None)
+
+    installed = [mpv, sl]
+    app = UninstallApp("the app in ~/x and its command", "config", installed, lambda c: ["line"])
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause(0.2)
+        parts = app.query_one("#parts")
+        check("the app option starts ticked", parts.selected == ["app"], str(parts.selected))
+        parts.highlighted = 0
+        await pilot.press("space")
+        await pilot.pause(0.1)
+        check("All ticks everything", sorted(parts.selected) == ["all", "app", "packages", "settings"],
+              str(parts.selected))
+        parts.highlighted = 2
+        await pilot.press("space")
+        await pilot.pause(0.1)
+        check("unticking one unticks All", sorted(parts.selected) == ["app", "packages"], str(parts.selected))
+        parts.highlighted = 2
+        await pilot.press("space")
+        await pilot.pause(0.1)
+        check("ticking the last one ticks All again", "all" in parts.selected, str(parts.selected))
+        await pilot.click("#continue")
+        await pilot.pause(0.2)
+        await pilot.click("#back")
+        await pilot.pause(0.2)
+        check("Back returns to the list without removing", app.return_value is None and app.is_running)
+        await pilot.click("#continue")
+        await pilot.pause(0.2)
+        await pilot.click("#remove")
+        await pilot.pause(0.2)
+    check("Remove returns everything picked",
+          app.return_value == UninstallChoice(app=True, settings=True, packages=installed),
+          str(app.return_value))
+
+    app = UninstallApp(None, "config", [], lambda c: [])
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause(0.2)
+        parts = app.query_one("#parts")
+        disabled = [parts.get_option_at_index(i).value for i in range(parts.option_count)
+                    if parts.get_option_at_index(i).disabled]
+        check("a pip install and an empty record grey out their options",
+              disabled == ["app", "packages"] and parts.selected == [], f"{disabled} {parts.selected}")
+        notes = []
+        app.notify = lambda msg, **kw: notes.append(msg)
+        await pilot.click("#continue")
+        await pilot.pause(0.2)
+        check("continuing with nothing picked asks for a pick", notes and app.is_running, str(notes))
+        await pilot.click("#cancel")
+        await pilot.pause(0.2)
+    check("cancel returns nothing", app.return_value is None)
+
+
+asyncio.run(wizards())
+
+if FAILURES:
+    print(f"\n{len(FAILURES)} failed: {', '.join(FAILURES)}")
+    sys.exit(1)
+print("\nall setup / uninstall checks passed")

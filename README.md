@@ -220,6 +220,23 @@ sources:
     urls:
       - aBcDeFgHiJk
 
+  # Bilibili and Dailymotion take video IDs too, from the end of a video's link.
+  - name: Bilibili
+    type: st
+    urls:
+      - BV1xx411c7mD
+
+  - name: Dailymotion
+    type: st
+    urls:
+      - x8abcde
+
+  # AfreecaTV takes the streamer's ID, like Twitch.
+  - name: AfreecaTV
+    type: st
+    urls:
+      - some_streamer
+
 # More playlists for the built-in iptv source.
 add-iptv-urls:
   - https://example.com/playlists/extra.m3u

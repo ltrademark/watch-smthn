@@ -344,7 +344,10 @@ class WatchSmthnApp(App):
             table.move_cursor(row=min(saved_row, len(self.filtered_channels) - 1))
 
     def _update_status(self) -> None:
-        parts = [f" {len(self.filtered_channels)}/{len(self.all_channels)} channels"]
+        # How many rows the current selection shows: the whole source, a
+        # category, or what a search matched.
+        count = len(self.filtered_channels)
+        parts = [f" {count:,} channel{'' if count == 1 else 's'}"]
         if self.current_source_label:
             parts.append(self.current_source_label)
         if self.current_category != ALL:

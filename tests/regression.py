@@ -1613,6 +1613,14 @@ async def session_main():
               and badge.region.right <= app.query_one("#status-row").region.right,
               f"{badge.render()!s} badge={badge.region} status={status.region}")
 
+        app.current_category = "All"
+        app.current_search = ""
+        app._filter_channels()
+        text = str(app.query_one("#status-bar", Label).render())
+        check("W the status bar counts what the selection shows, nothing more",
+              text.strip().startswith(f"{len(app.filtered_channels):,} channel") and "/" not in text.split("|")[0],
+              text)
+
         print("\n[Y] open in browser only for streamer rows")
         from watch_smthn.models import Player, PlayerType
         mpv = Player(name="MPV", player_type=PlayerType.MPV, command=["mpv"],

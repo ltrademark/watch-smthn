@@ -7,6 +7,7 @@ one way a user file reaches into it.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import tempfile
@@ -243,6 +244,10 @@ def load_sources(config: dict[str, Any]) -> list[dict[str, Any]]:
     if BUNDLED_CONFIG.exists():
         bundled = _load_config_file(BUNDLED_CONFIG)
         sources = [_normalize_source(e) for e in bundled.get("sources") or []]
+    # The bundled file is also what a new user's config starts as (it's read
+    # when there is no user file, and ctrl+e copies it), so its own iptv entry
+    # comes back here as a "user" source; that copy is expected, not an error.
+    bundled_entries = [copy.deepcopy(s) for s in sources]
     _merge_iptv_urls(sources, config.get("add-iptv-urls"))
 
     seen = {s["name"].casefold() for s in sources}
@@ -252,6 +257,8 @@ def load_sources(config: dict[str, Any]) -> list[dict[str, Any]]:
         source = _normalize_source(entry)
         name = source["name"]
         if name.casefold() in RESERVED_SOURCE_NAMES:
+            if source in bundled_entries:
+                continue
             warnings.warn(
                 f"Source name '{name}' is reserved. Skipping. "
                 f"Use 'add-iptv-urls' to add URLs to the built-in iptv source.",

@@ -404,8 +404,37 @@ def open_url(url: str, sink: Optional[BinaryIO] = None):
     return proc
 
 
+# A value that starts with a Windows drive path, quoted or not: C:\..., "D:/...
+_WINDOWS_COMMAND = re.compile(r'^\s*"?[A-Za-z]:[\\/]')
+
+
+def split_command(text: str) -> list[str]:
+    """Split a configured command (the ``editor`` setting) into argv.
+
+    A value that names an existing file is one program, spaces and all. A
+    value starting with a Windows drive path is split the Windows way, so
+    backslashes survive instead of being read as escapes, on Windows and
+    under WSL alike; under WSL that path is then read as /mnt/<drive>/...
+    Anything else splits the way a shell would, so ``kitty -e vim`` works.
+    """
+    text = (text or "").strip()
+    if not text:
+        return []
+    whole = normalize_path(text.strip('"'))
+    if Path(whole).is_file():
+        return [whole]
+    if _is_windows() or _WINDOWS_COMMAND.match(text):
+        parts = [p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p
+                 for p in shlex.split(text, posix=False)]
+    else:
+        parts = shlex.split(text)
+    if parts:
+        parts[0] = normalize_path(parts[0])
+    return parts
+
+
 def open_in_editor(path: Path, editor: Optional[str] = None) -> Optional[subprocess.Popen]:
-    explicit = shlex.split(editor) if editor else []
+    explicit = split_command(editor) if editor else []
     if explicit:
         dbg(f"editor: configured {explicit!r} for {path}")
         return spawn([*explicit, str(path)])

@@ -1117,6 +1117,57 @@ def unit_fixes():
           [c.name for c in catalog.order_channels(chans)] == ["A", "b", "c"])
 
 
+def unit_holes():
+    print("\n[Z2] small holes")
+    import shutil as _shutil
+    import warnings as _warnings
+    from unittest import mock
+    import watch_smthn.config as C
+    import watch_smthn.launchers as L
+
+    home = Path(tempfile.mkdtemp(prefix="wsm-holes-"))
+    dirs = [home / ".config" / "watch-smthn"]
+    with patched(C, "CONFIG_DIRS", dirs):
+        with _warnings.catch_warnings(record=True) as caught:
+            _warnings.simplefilter("always")
+            names = [s["name"] for s in C.load_sources(C.load_config())]
+        check("Z2 no config of your own: no warning about the built-in iptv source",
+              names == ["iptv"] and not caught, f"{names} {[str(w.message) for w in caught]}")
+        dirs[0].mkdir(parents=True)
+        _shutil.copy(C.BUNDLED_CONFIG, dirs[0] / "config.yaml")
+        with _warnings.catch_warnings(record=True) as caught:
+            _warnings.simplefilter("always")
+            C.load_sources(C.load_config())
+        check("Z2 the config ctrl+e creates doesn't warn about iptv either", not caught,
+              str([str(w.message) for w in caught]))
+        path = dirs[0] / "config.yaml"
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            "https://iptv-org.github.io/iptv/index.m3u", "https://example.com/mine.m3u"), encoding="utf-8")
+        with _warnings.catch_warnings(record=True) as caught:
+            _warnings.simplefilter("always")
+            C.load_sources(C.load_config())
+        check("Z2 an iptv source of your own still warns and points at add-iptv-urls",
+              any("add-iptv-urls" in str(w.message) for w in caught))
+
+    real = home / "Program Files" / "Some Editor" / "edit.exe"
+    real.parent.mkdir(parents=True)
+    real.write_text("")
+    for windows in (False, True):
+        where = "Windows" if windows else "Linux/WSL"
+        with mock.patch.object(L, "_is_windows", lambda: windows):
+            check(f"Z2 {where}: plain commands still split like a shell",
+                  L.split_command("kitty -e vim") == ["kitty", "-e", "vim"]
+                  and L.split_command("code --wait") == ["code", "--wait"])
+            quoted = L.split_command('"C:\\Program Files\\Notepad++\\notepad++.exe" -multiInst')
+            expect = ("C:\\Program Files\\Notepad++\\notepad++.exe" if windows
+                      else "/mnt/c/Program Files/Notepad++/notepad++.exe")
+            check(f"Z2 {where}: a quoted Windows path keeps its backslashes",
+                  quoted == [expect, "-multiInst"], str(quoted))
+            check(f"Z2 {where}: an unquoted path to a real program is one program",
+                  L.split_command(str(real)) == [str(real)], str(L.split_command(str(real))))
+    _shutil.rmtree(home, ignore_errors=True)
+
+
 def unit_doctor():
     print("\n[T] dependency report (--doctor)")
     import io
@@ -1925,6 +1976,7 @@ async def main():
     unit_player_log()
     unit_windows_editor()
     unit_fixes()
+    unit_holes()
     unit_doctor()
     unit_launcher()
     await session_main()

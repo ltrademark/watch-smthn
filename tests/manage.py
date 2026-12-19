@@ -325,20 +325,44 @@ reset_home()
 root = SANDBOX_HOME / "win" / "watch-smthn"
 (root / ".venv-win" / "Scripts").mkdir(parents=True)
 (root / updater.INSTALL_MARKER).write_text("")
-spawns = []
-with patched(manage, "install_root", lambda: root), patched(deps, "is_windows", lambda: True):
+spawns, path_removed = [], []
+with patched(manage, "install_root", lambda: root), patched(deps, "is_windows", lambda: True), \
+        patched(manage, "remove_from_user_path", lambda folder: path_removed.append(folder) or True):
     lines, out = collect()
     manage.run_uninstall(out, Runner(), app_factory=FakeApp(UninstallChoice(app=True)),
                          popen=lambda args, **kw: spawns.append((args, kw)))
-script = spawns[0][0][-1] if spawns else ""
-check("Windows removes the app from a new window once this one exits",
-      f"Wait-Process -Id {os.getpid()}" in script and "Remove-Item -LiteralPath" in script
-      and str(root) in script and root.exists(), script)
-check("and takes its folder off the user PATH",
-      "DoNotExpandEnvironmentNames" in script and "-PropertyType ExpandString" in script
-      and "SetEnvironmentVariable('Path'" not in script
-      and str(root / ".venv-win" / "Scripts") in script, script)
+args, kw = spawns[0] if spawns else ([""], {})
+script = args[-1]
+check("Windows takes the app off the PATH right away, in this window",
+      path_removed == [root / ".venv-win" / "Scripts"]
+      and any("from your PATH" in line for line in lines), f"{path_removed} {lines}")
+check("only the folder waits, in a hidden background step after this exits",
+      f"Wait-Process -Id {os.getpid()}" in script and "Remove-Item -LiteralPath $t" in script
+      and str(root) in script and root.exists()
+      and kw.get("creationflags") == 0x08000000 and "Read-Host" not in script, f"{kw} {script}")
+check("a folder that stays locked is reported in a log, and the user is told where",
+      str(manage.UNINSTALL_LOG) in script.replace("''", "'")
+      and any("will say what" in line for line in lines)
+      and any(line.strip() == "watch-smthn has been uninstalled." for line in lines), "\n".join(lines))
 reset_home()
+
+if sys.platform == "win32":
+    import winreg
+    key_name = r"Software\watch-smthn-test-env"
+    folder = Path(os.environ["USERPROFILE"]) / "app" / ".venv-win" / "Scripts"
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_name) as key:
+        winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ,
+                          f"{folder}\\;%USERPROFILE%\\tools;;C:\\x")
+    try:
+        removed = manage.remove_from_user_path(folder, key_name)
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_name) as key:
+            value, kind = winreg.QueryValueEx(key, "Path")
+        check("PATH removal keeps %VAR% entries, empty entries and the value type",
+              removed and value == "%USERPROFILE%\\tools;;C:\\x" and kind == winreg.REG_EXPAND_SZ,
+              f"{removed} {value!r} {kind}")
+        check("a folder not on PATH leaves it alone", not manage.remove_from_user_path(folder, key_name))
+    finally:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key_name)
 
 check("~ shortens paths in the home folder",
       manage.tilde(SANDBOX_HOME / ".config" / "x") == os.path.join("~", ".config", "x")

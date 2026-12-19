@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -250,29 +251,66 @@ def _remove_settings(keep_manifest: bool, out: Out) -> None:
             out(f"kept {tilde(folder)}, since it holds other files")
 
 
-def _windows_removal_script(target: Path, scripts: Path) -> str:
-    def q(text: str) -> str:
+UNINSTALL_LOG = Path(tempfile.gettempdir()) / "watch-smthn-uninstall.log"
+USER_ENV_KEY = "Environment"
+
+
+def _broadcast_environment_change() -> None:
+    """Tell Explorer the user environment changed, so new terminals see it."""
+    try:
+        import ctypes
+        result = ctypes.c_ulong()
+        ctypes.windll.user32.SendMessageTimeoutW(
+            0xFFFF, 0x001A, 0, "Environment", 0x0002, 5000, ctypes.byref(result))
+    except Exception as exc:
+        dbg(f"environment broadcast failed: {exc!r}")
+
+
+def remove_from_user_path(folder: Path, key_name: str = USER_ENV_KEY) -> bool:
+    """Take folder off the user PATH; returns whether it was on it.
+
+    The value is read and written raw, so entries like %USERPROFILE%\\bin stay
+    variables and the value keeps its registry type. Only this folder's
+    entries go; everything else is written back exactly as it was.
+    """
+    import winreg
+    access = winreg.KEY_READ | winreg.KEY_WRITE
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_name, 0, access) as key:
+        try:
+            value, kind = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            return False
+        target = str(folder).rstrip("\\").casefold()
+        entries = str(value).split(";")
+        keep = [e for e in entries
+                if not (e and os.path.expandvars(e).rstrip("\\").casefold() == target)]
+        if len(keep) == len(entries):
+            return False
+        if any(keep):
+            if kind not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+                kind = winreg.REG_EXPAND_SZ
+            winreg.SetValueEx(key, "Path", 0, kind, ";".join(keep))
+        else:
+            winreg.DeleteValue(key, "Path")
+    _broadcast_environment_change()
+    return True
+
+
+def _windows_removal_script(target: Path, log: Path) -> str:
+    """Deletes target once this process has exited, retrying while Windows
+    still holds its files, and leaves a note in log if it can't."""
+    def q(text) -> str:
         return "'" + str(text).replace("'", "''") + "'"
     return (
+        f"$t = {q(target)}; $log = {q(log)}; "
         f"Wait-Process -Id {os.getpid()} -ErrorAction SilentlyContinue; "
-        "Start-Sleep -Seconds 2; "
-        f"$scripts = {q(scripts)}; "
-        # Raw from the registry and back, so %VAR% entries and the value's
-        # type survive; [Environment] would save them expanded, as plain text.
-        "$key = Get-Item -Path 'HKCU:\\Environment'; "
-        "$p = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); "
-        "$all = @($p -split ';'); "
-        "$keep = @($all | Where-Object { -not ($_ -and [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\\') -eq $scripts.TrimEnd('\\')) }); "
-        "if ($p -and $keep.Count -ne $all.Count) { "
-        "$value = $keep -join ';'; "
-        "if ($value) { New-ItemProperty -Path 'HKCU:\\Environment' -Name 'Path' -Value $value -PropertyType ExpandString -Force | Out-Null } "
-        "else { Remove-ItemProperty -Path 'HKCU:\\Environment' -Name 'Path' }; "
-        "[Environment]::SetEnvironmentVariable('WATCH_SMTHN_PATH_CHANGED', '1', 'User'); "
-        "[Environment]::SetEnvironmentVariable('WATCH_SMTHN_PATH_CHANGED', $null, 'User') }; "
-        f"Remove-Item -LiteralPath {q(target)} -Recurse -Force -ErrorAction Continue; "
-        f"if (Test-Path -LiteralPath {q(target)}) {{ Write-Host 'Some files could not be removed:' {q(target)} }} "
-        "else { Write-Host 'watch-smthn has been removed.' }; "
-        "Read-Host 'Press Enter to close'"
+        "for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $t); $i++) { "
+        "Start-Sleep -Milliseconds 500; "
+        "Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue }; "
+        "if (Test-Path -LiteralPath $t) { "
+        "\"watch-smthn could not remove $t (something still had files open). Delete it by hand.\" "
+        "| Set-Content -LiteralPath $log } "
+        "else { Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue }"
     )
 
 
@@ -282,15 +320,29 @@ def _remove_app(out: Out, popen=None) -> None:
     target = root if kind == "archive" else _venv_dir(root)
     link = _command_link()
     if deps.is_windows():
+        scripts = _venv_dir(root) / "Scripts"
+        try:
+            if remove_from_user_path(scripts):
+                out(f"removed {tilde(scripts)} from your PATH")
+        except OSError as exc:
+            out(f"could not update your PATH: {exc}")
         # The running watch-smthn.exe and python.exe stay locked until this
-        # process exits, so the files go from a new window right after.
-        script = _windows_removal_script(target, _venv_dir(root) / "Scripts")
+        # process exits, so only the folder itself goes afterwards, from a
+        # hidden background step instead of a window of its own.
+        UNINSTALL_LOG.unlink(missing_ok=True)
+        script = _windows_removal_script(target, UNINSTALL_LOG)
         shell = "pwsh" if shutil.which("pwsh") else "powershell"
         (popen or subprocess.Popen)(
-            [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
-            creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10),
+            [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+             "-Command", script],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-        out("watch-smthn finishes removing itself in a new window.")
+        out(f"{tilde(target)} is deleted a few seconds after this closes.")
+        out(f"If anything is left behind, {tilde(UNINSTALL_LOG)} will say what.")
+        if kind == "git":
+            out(f"your clone at {tilde(root)} stays; delete it yourself if you're done with it")
+        out("\nwatch-smthn has been uninstalled.")
         return
     if link:
         link.unlink(missing_ok=True)

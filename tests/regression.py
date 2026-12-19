@@ -1163,8 +1163,11 @@ def unit_holes():
                       else "/mnt/c/Program Files/Notepad++/notepad++.exe")
             check(f"Z2 {where}: a quoted Windows path keeps its backslashes",
                   quoted == [expect, "-multiInst"], str(quoted))
-            check(f"Z2 {where}: an unquoted path to a real program is one program",
-                  L.split_command(str(real)) == [str(real)], str(L.split_command(str(real))))
+            # Pretending to be WSL on a real Windows machine would read the C:\
+            # temp path as /mnt/c/..., which doesn't exist there.
+            if windows or sys.platform != "win32":
+                check(f"Z2 {where}: an unquoted path to a real program is one program",
+                      L.split_command(str(real)) == [str(real)], str(L.split_command(str(real))))
     _shutil.rmtree(home, ignore_errors=True)
 
 
@@ -1679,14 +1682,17 @@ async def session_main():
                         break
 
         import time as _time
-        with patched(appmod, "check_now", lambda: (_time.sleep(0.6), (True, None))[1]), \
+        with patched(appmod, "check_now", lambda: (_time.sleep(2.0), (True, None))[1]), \
                 patched(app, "notify", capture):
             await pilot.click("#update-refresh")
             frames = []
             for _ in range(5):
                 await pilot.pause(0.1)
                 frames.append(str(refresh.render()))
-            await pilot.pause(0.8)
+            for _ in range(50):  # until the fake check finishes, at most 5s
+                await pilot.pause(0.1)
+                if str(refresh.render()) == appmod.REFRESH_ICON:
+                    break
         check("Z the refresh spins while it checks, then goes back to the arrow",
               all(f.startswith("Checking for updates ") and f[-1] in appmod.SPINNER for f in frames)
               and len(set(frames)) > 1 and str(refresh.render()) == appmod.REFRESH_ICON

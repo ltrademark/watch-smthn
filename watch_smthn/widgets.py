@@ -58,7 +58,8 @@ class UpdateToast(Vertical):
     def compose(self) -> ComposeResult:
         with Horizontal(id="update-toast-title-row"):
             yield Label("Update available", id="update-toast-title")
-            yield Button("✕", id="update-toast-close", compact=True)
+            # × rather than ✕, which no common terminal font has.
+            yield Button("×", id="update-toast-close", compact=True)
         yield Label("", id="update-toast-message")
         yield Button("Reload to apply update", id="update-toast-apply",
                      variant="success", compact=True)

@@ -75,7 +75,7 @@ watch-smthn itself always goes: the app, its venv and Python packages (streamlin
 - **Settings & data**: your config (and its `.bak`), favorites and logs. Other files you keep in that folder stay.
 - **Video players** and **Other tools**: one row for each one the setup wizard installed, from its record. A player you installed yourself never shows up here.
 
-**Everything below** ticks them all. On Windows the app can't delete itself while it runs, so the last step finishes in a new PowerShell window.
+**Everything below** ticks them all. It all happens in the same window. On Windows the app can't delete its own folder while it runs, so that one step happens in the background a few seconds after it closes; if something stays locked, `%TEMP%\watch-smthn-uninstall.log` says what to delete by hand.
 
 **One clone, both tabs.** Because the two platforms keep separate venvs, an Ubuntu tab and a PowerShell tab of the same clone in one Windows Terminal window can both run `watch-smthn` without touching each other: each installer only ever manages its own directory. If the clone was installed before that split, run each script once to migrate. `.\install.ps1` moves your `PATH` entry from `.venv\Scripts` to `.venv-win\Scripts` and says so, while `./install.sh` reclaims `.venv` when it finds a Windows build in it and says so too.
 
@@ -94,7 +94,7 @@ python3 -m venv .venv
 watch-smthn --update
 ```
 
-A one-liner install checks GitHub for a newer release every time the app starts, and every 6 hours while it stays open, and says so in a notice at the bottom right. Its **Reload to apply update** button installs the release and opens the app again; close the notice and a green **✓ Update available** next to the version number brings it back. The **↻** next to the version number checks right away. `watch-smthn --debug` logs what each check found. `--update` installs it from the command line: on Linux and WSL it hands over to the installer in the same terminal, while on Windows it finishes in a new PowerShell window, because the running `watch-smthn.exe` cannot replace itself. A git checkout is never modified; the notice and `--update` tell you to `git pull` instead.
+A one-liner install checks GitHub for a newer release every time the app starts, and every 6 hours while it stays open, and says so in a notice at the bottom right. Its **Reload to apply update** button installs the release and opens the app again; close the notice and a green **✓ Update available** next to the version number brings it back. The **↑** next to the version number checks right away. `watch-smthn --debug` logs what each check found. `--update` installs it from the command line: on Linux and WSL it hands over to the installer in the same terminal, while on Windows it finishes in a new PowerShell window, because the running `watch-smthn.exe` cannot replace itself. A git checkout is never modified; the notice and `--update` tell you to `git pull` instead.
 
 To turn the launch-time check off, put `update-check: false` in the config or set `WATCH_SMTHN_NO_UPDATE_CHECK=1`. `--update` always checks.
 

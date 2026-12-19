@@ -49,9 +49,9 @@ UPDATE_CHECK_SECONDS = 6 * 60 * 60
 # What run() returns when the user picked "Reload to apply update"; main()
 # then installs the release and starts the app again.
 EXIT_UPDATE = "update"
-# Beside the version: click to check for updates now. A plain arrow rather
-# than the emoji, which is double width and patchy in Windows terminals.
-REFRESH_ICON = "↻"
+# Beside the version: click to check for updates now. ↑ is in every common
+# terminal font (Cascadia, Consolas, Hack); no circular arrow is.
+REFRESH_ICON = "↑"
 # Frames of the spinner shown while that check runs.
 SPINNER = ("⣷", "⣯", "⣟", "⡿", "⢿", "⣻", "⣽", "⣾")
 SPINNER_SECONDS = 0.08
@@ -64,6 +64,9 @@ class WatchSmthnApp(App):
 
     TITLE = "watch somethin"
     SUB_TITLE = "pick somethin to watch"
+    # Textual's command palette: nothing of ours is in it, and its footer
+    # marker is a glyph many terminal fonts lack.
+    ENABLE_COMMAND_PALETTE = False
     CSS_PATH = "app.tcss"
 
     BINDINGS = [

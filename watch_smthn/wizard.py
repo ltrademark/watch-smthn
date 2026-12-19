@@ -132,6 +132,7 @@ def _fit_wizard(screen) -> None:
 
 class _WizardApp(App):
     CSS = WIZARD_CSS
+    ENABLE_COMMAND_PALETTE = False
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
     def on_mount(self) -> None:
